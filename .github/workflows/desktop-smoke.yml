@@ -1,0 +1,45 @@
+name: Desktop framebuffer smoke
+on:
+  push:
+    branches: [desktop-smoke-public-2026-12-30]
+    paths:
+      - 'desktop_candidate/**'
+      - '.github/workflows/desktop-smoke.yml'
+permissions:
+  contents: read
+concurrency:
+  group: desktop-smoke-public
+  cancel-in-progress: false
+jobs:
+  desktop-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      AGENT_HUB_AUTHORIZED_DESKTOP_SMOKE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install local test dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends tigervnc-standalone-server xauth x11-xserver-utils xterm xfonts-base openbox python3-tk openssl
+      - name: Install test-only Node dependencies
+        working-directory: desktop_candidate
+        run: |
+          npm --prefix backend install --ignore-scripts --no-audit --no-fund
+          npm --prefix tests install --ignore-scripts --no-audit --no-fund
+          cd tests && npx playwright install --with-deps chromium
+      - name: Real desktop framebuffer and input smoke
+        working-directory: desktop_candidate
+        run: bash tests/real-host-smoke.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-framebuffer-smoke
+          path: desktop_candidate/real-desktop-smoke-output/
+          if-no-files-found: warn
+          retention-days: 1

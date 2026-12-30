@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Agent Hub Desktop</title><link rel="stylesheet" href="./viewer.css">
+</head><body>
+<header><div><strong>Desktop · VNC</strong><span>Locked to this authenticated session</span></div><div id="status" role="status">Checking session…</div></header>
+<nav aria-label="Desktop controls">
+<button id="fit" aria-pressed="true">Fit desktop</button><button id="pan" aria-pressed="false" disabled>Pan</button>
+<button id="focus" disabled>Focus keyboard</button><button id="text" disabled>Type text</button>
+<button id="esc" disabled>Esc</button><button id="tab" disabled>Tab</button><button id="backspace" disabled>⌫</button><button id="enter" disabled>Enter</button>
+<button id="left" aria-label="Left arrow" disabled>←</button><button id="up" aria-label="Up arrow" disabled>↑</button><button id="down" aria-label="Down arrow" disabled>↓</button><button id="right" aria-label="Right arrow" disabled>→</button>
+</nav>
+<form id="textPanel" hidden>
+<label for="textInput">Remote text (max 256 characters, sent only when you tap Send)</label>
+<div><textarea id="textInput" rows="2" maxlength="256" placeholder="Type with device keyboard…" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+<button type="submit">Send to desktop</button><button type="button" id="cancelText">Cancel</button></div>
+</form>
+<main id="viewer" aria-label="Actual remote framebuffer surface"><div id="waiting">Waiting for the authenticated RFB connection…</div></main>
+<footer id="foot">Pointer/touch and hardware keyboard are native to noVNC. Fit / pan are local display controls.</footer>
+<script type="module" src="./viewer.js"></script>
+</body></html>
+
