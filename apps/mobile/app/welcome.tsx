@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Text, StyleSheet, ScrollView, Pressable, PanResponder, Image } from 'react-native';
 import { GitBranch, TerminalSquare, PanelsTopLeft, ShieldCheck, ArrowRight, ArrowLeft, FolderGit2 } from 'lucide-react-native';
 import { Button } from '../src/components/ui';
+import { LegalLinks } from '../src/components/LegalLinks';
 import { useI18n } from '../src/i18n';
 import { colors, spacing, radius, typeScale, theme } from '../src/theme';
 import { useRouter } from 'expo-router';
@@ -53,6 +54,7 @@ export default function Welcome() {
       </View>
       <View style={{flexGrow:1}}/>
       <View style={[styles.security,isRTL&&styles.reverse]}><ShieldCheck size={16} color={colors.accent}/><Text style={[styles.secondary,{textAlign:align}]}>{isRTL?'تسجيل الدخول بحساب GitHub الخاص بيك.':'You sign in with your own GitHub account.'}</Text></View>
+      <LegalLinks />
       <View style={[styles.progress,isRTL&&styles.reverse]} accessible accessibilityLabel={stepLabel}><Text style={styles.page}>{index+1} / {slides.length}</Text><View style={[styles.progressDots,isRTL&&styles.reverse]}>{slides.map((_,i)=><View key={i} style={[styles.progressDot,i===index&&styles.progressActive]}/>)}</View></View>
       <View style={[styles.actions,isRTL&&styles.reverse]}>
         <View style={{width:108}}><Button title={isRTL?'رجوع':'Back'} variant="secondary" disabled={index===0} onPress={()=>setIndex(v=>Math.max(0,v-1))} icon={isRTL?<ArrowRight size={15} color={colors.textPrimary}/>:<ArrowLeft size={15} color={colors.textPrimary}/>}/></View>
