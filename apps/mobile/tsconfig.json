@@ -1,0 +1,18 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "jsx": "react-jsx",
+    "skipLibCheck": true
+  },
+  "include": [
+    "app/**/*.ts",
+    "app/**/*.tsx",
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "assets/terminal/*.ts",
+    "expo-env.d.ts",
+    "../../../packages/protocol/src/index.ts",
+    "../../../packages/design-system/src/index.ts"
+  ]
+}

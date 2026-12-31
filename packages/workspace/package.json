@@ -1,0 +1,15 @@
+{
+  "name": "@agenthub/workspace",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "GitHub Workspace repository: generated tree, YAML subset, validation and idempotent diffs (section 12).",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.0"
+  }
+}

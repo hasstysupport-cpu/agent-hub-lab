@@ -1,0 +1,143 @@
+import React, { useMemo, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Search, ChevronRight, TerminalSquare } from 'lucide-react-native';
+import { AGENT_CATALOG } from '@agenthub/catalog';
+import type { AgentCatalogItem } from '@agenthub/catalog';
+import { CatalogMark, Pill, SURFACE_LABEL } from './ui';
+import { TextField } from '../components/ui';
+import { colors, fonts, radius, spacing, typeScale } from '../theme';
+import { agentReadiness, filterTools, type EvidenceFilter, type Readiness, type ToolFilter } from './readiness';
+import { costAccessFor, costLabel, type CostKind } from './cost-access';
+
+export function readinessText(verdict: Readiness, rtl: boolean): { label: string; detail: string; tone: 'success' | 'warning' | 'neutral' | 'brand' } {
+  switch (verdict.reason) {
+    case 'codex': return { label: rtl ? 'متاح هنا' : 'Ready here', detail: rtl ? 'طرفية Codex مجرّبة على Linux؛ يحتاج تسجيل دخول ChatGPT.' : 'Interactive Codex terminal proven on Linux; ChatGPT sign-in required.', tone: 'success' };
+    case 'verified-unwired': return { label: rtl ? 'سطح مجرّب' : 'Proven surface', detail: rtl ? `المجرّب: ${verdict.provenModes.join(', ')} • لا يوجد زر تشغيل مرتبط بعد.` : `Proven: ${verdict.provenModes.join(', ')}. No launch route wired here yet.`, tone: 'brand' };
+    case 'needs-testing': return { label: rtl ? 'تجريبي' : 'Experimental', detail: rtl ? 'أوامر في السجل، لم تُثبت جلسة تشغيل كاملة هنا.' : 'Registry commands exist; a complete launch here is not proven.', tone: 'warning' };
+    case 'retired': return { label: rtl ? 'قديم / غير متاح' : 'Retired / unavailable', detail: rtl ? 'للمرجع فقط، وليس للتشغيل.' : 'Reference only; not offered for launch.', tone: 'neutral' };
+    case 'catalog-only': return { label: rtl ? 'غير مدعوم هنا' : 'Not supported here', detail: rtl ? 'مدرج في الدليل فقط؛ لا مسار تشغيل مرتبط.' : 'Catalog entry only; no connected execution adapter.', tone: 'neutral' };
+    default: return { label: rtl ? 'غير مدعوم هنا' : 'Not supported here', detail: rtl ? 'لا يوجد مسار تثبيت وتشغيل موثوق لهذه البيئة.' : 'No trusted install-and-launch route for this environment.', tone: 'neutral' };
+  }
+}
+
+export function CostBadge({kind, isRTL}: {kind: CostKind; isRTL: boolean}) {
+  const tone = kind === 'free' ? 'success' : kind === 'open-source' ? 'brand' : kind === 'paid' ? 'warning' : 'neutral';
+  return <Pill text={costLabel(kind, isRTL)} tone={tone} />;
+}
+
+const TOOL_CHIPS: { id: ToolFilter; en: string; ar: string }[] = [
+  { id: 'all', en: 'All tools', ar: 'كل الأدوات' }, { id: 'cli', en: 'CLI / TUI', ar: 'طرفية CLI' },
+  { id: 'ide', en: 'IDE / Editors', ar: 'IDE / محررات' }, { id: 'cloud', en: 'Cloud', ar: 'سحابي' },
+  { id: 'other', en: 'Review / Platforms', ar: 'مراجعة / منصات' }, { id: 'legacy', en: 'Legacy', ar: 'قديم' },
+];
+const EVIDENCE_CHIPS: { id: EvidenceFilter; en: string; ar: string }[] = [
+  { id: 'all', en: 'Any status', ar: 'كل الحالات' }, { id: 'ready', en: 'Ready here', ar: 'متاح هنا' },
+  { id: 'proven', en: 'Proven', ar: 'مجرّب' }, { id: 'experimental', en: 'Experimental', ar: 'تجريبي' },
+  { id: 'unsupported', en: 'Not supported', ar: 'غير مدعوم' },
+];
+
+function Chip({ text, selected, onPress }: { text: string; selected: boolean; onPress: () => void }) {
+  return <Pressable accessibilityRole="button" accessibilityState={{ selected }} onPress={onPress} style={[styles.chip, selected && styles.chipSelected]}>
+    <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{text}</Text>
+  </Pressable>;
+}
+
+export function ToolDirectory({ isRTL, onDetails, onLaunch, initialEvidence = 'all' }: {
+  isRTL: boolean;
+  onDetails: (item: AgentCatalogItem) => void;
+  /** Only emitted for a verified, locally wired route. Directory alone never starts a job. */
+  onLaunch?: (item: AgentCatalogItem) => void;
+  initialEvidence?: EvidenceFilter;
+}) {
+  const [query, setQuery] = useState('');
+  const [kind, setKind] = useState<ToolFilter>('all');
+  const [evidence, setEvidence] = useState<EvidenceFilter>(initialEvidence);
+  const [freeOnly, setFreeOnly] = useState(false);
+  const items = useMemo(() => filterTools(AGENT_CATALOG, kind, evidence, query).filter(item => !freeOnly || costAccessFor(item.id).kind === 'free'), [kind, evidence, query, freeOnly]);
+  const ready = useMemo(() => AGENT_CATALOG.filter(item => agentReadiness(item).launchHere).length, []);
+  return (
+    <View style={styles.container}>
+      <View style={styles.summary}>
+        <View style={styles.summaryIcon}><TerminalSquare size={20} color={colors.accent} /></View>
+        <View style={styles.summaryText}>
+          <Text style={[styles.summaryTitle, isRTL && styles.alignRTL]}>{isRTL ? 'دليل الأدوات والبيئات' : 'Agent & IDE directory'}</Text>
+          <Text style={[styles.summaryNote, isRTL && styles.alignRTL]}>{AGENT_CATALOG.length} {isRTL ? 'منتج في الدليل' : 'catalog entries'} · {ready} {isRTL ? 'متاح للتشغيل هنا' : 'ready here'}</Text>
+        </View>
+      </View>
+      <View style={styles.search}>
+        <Search size={18} color={colors.textMuted} />
+        <View style={{ flex: 1 }}><TextField placeholder={isRTL ? 'ابحث عن الاسم أو المزود أو النوع' : 'Search tool, vendor or surface'} value={query} onChangeText={setQuery} autoCorrect={false} /></View>
+      </View>
+      <Text style={[styles.filterLabel, isRTL && styles.alignRTL]}>{isRTL ? 'نوع الأداة' : 'Tool surface'}</Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow} keyboardShouldPersistTaps="handled">
+        {TOOL_CHIPS.map(chip => <Chip key={chip.id} text={isRTL ? chip.ar : chip.en} selected={kind === chip.id} onPress={() => setKind(chip.id)} />)}
+      </ScrollView>
+      <Text style={[styles.filterLabel, isRTL && styles.alignRTL]}>{isRTL ? 'حالة التحقق' : 'Verification'}</Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow} keyboardShouldPersistTaps="handled">
+        {EVIDENCE_CHIPS.map(chip => <Chip key={chip.id} text={isRTL ? chip.ar : chip.en} selected={evidence === chip.id} onPress={() => setEvidence(chip.id)} />)}
+      </ScrollView>
+      <View style={[styles.costFilterRow, isRTL && styles.rowRTL]}><Text style={[styles.costFilterCopy, isRTL && styles.alignRTL]}>{isRTL ? 'تكلفة النماذج مستقلة عن التشغيل' : 'Provider cost is separate from launch readiness'}</Text><Chip text={isRTL ? 'مجاني فقط' : 'Free tier only'} selected={freeOnly} onPress={() => setFreeOnly(value => !value)} /></View>
+      <Text style={[styles.summaryNote, isRTL && styles.alignRTL]}>{items.length} {isRTL ? 'نتيجة • فتح التفاصيل لا يشغّل جلسة' : 'results · Opening details does not start a session'}</Text>
+      {items.map(item => {
+        const verdict = agentReadiness(item);
+        const state = readinessText(verdict, isRTL);
+        const cost = costAccessFor(item.id);
+        return <View key={item.id} style={[styles.card, verdict.launchHere && styles.cardReady]}>
+          <Pressable accessibilityRole="button" accessibilityLabel={`${item.name}, ${state.label}, ${isRTL ? 'التفاصيل' : 'details'}`} onPress={() => onDetails(item)} style={({ pressed }) => [styles.cardBody, pressed && styles.pressed]}>
+            <View style={[styles.row, isRTL && styles.rowRTL]}>
+              <CatalogMark logoId={item.logo.logoId} size={48} />
+              <View style={styles.nameBlock}>
+                <Text style={[styles.name, isRTL && styles.alignRTL]} numberOfLines={2}>{item.name}</Text>
+                <Text style={[styles.vendor, isRTL && styles.alignRTL]}>{item.vendor}</Text>
+              </View>
+              <View style={styles.chevron}><ChevronRight size={19} color={colors.textMuted} style={isRTL ? { transform: [{ rotate: '180deg' }] } : undefined} /></View>
+            </View>
+            <View style={styles.pills}><Pill text={state.label} tone={state.tone} /><CostBadge kind={cost.kind} isRTL={isRTL}/></View>
+            <View style={styles.pills}>{item.surfaces.slice(0, 3).map(surface => <Pill key={surface} text={SURFACE_LABEL[surface] ?? surface} />)}</View>
+            <Text style={[styles.desc, isRTL && styles.alignRTL]} numberOfLines={2}>{item.shortDescription}</Text>
+            <Text style={[styles.detail, isRTL && styles.alignRTL]}>{state.detail}</Text>
+          </Pressable>
+          {verdict.launchHere && onLaunch ? <Pressable accessibilityRole="button" accessibilityLabel={isRTL ? 'متابعة باستخدام Codex' : 'Continue with Codex'} onPress={() => onLaunch(item)} style={({ pressed }) => [styles.launchButton, pressed && styles.pressed]}>
+            <TerminalSquare size={17} color={colors.bg} /><Text style={styles.launchText}>{isRTL ? 'متابعة باستخدام Codex' : 'Continue with Codex'}</Text>
+          </Pressable> : null}
+        </View>;
+      })}
+      {items.length === 0 ? <View style={styles.empty}><Text style={styles.summaryTitle}>{isRTL ? 'لا توجد نتائج' : 'No matches'}</Text><Text style={styles.summaryNote}>{isRTL ? 'جرّب بحثاً أو مرشحاً آخر.' : 'Try a different search or filter.'}</Text><Pressable accessibilityRole="button" onPress={() => { setKind('all'); setEvidence('all'); setQuery(''); setFreeOnly(false); }} style={styles.chip}><Text style={styles.chipText}>{isRTL ? 'مسح الفلاتر' : 'Clear filters'}</Text></Pressable></View> : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { gap: spacing.md },
+  alignRTL: { textAlign: 'right' },
+  rowRTL: { flexDirection: 'row-reverse' },
+  summary: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md, backgroundColor: colors.bgSecondary, borderColor: colors.border, borderWidth: 1, borderRadius: radius.lg },
+  summaryIcon: { height: 40, width: 40, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surfaceElevated, borderRadius: radius.md },
+  summaryText: { flex: 1, gap: spacing.xs },
+  summaryTitle: { color: colors.textPrimary, fontFamily: fonts.interfaceSemiBold, fontSize: typeScale.body },
+  summaryNote: { color: colors.textSecondary, fontFamily: fonts.interface, fontSize: typeScale.caption, lineHeight: 18 },
+  search: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.sm, backgroundColor: colors.bgSecondary, borderRadius: radius.md },
+  filterLabel: { color: colors.textMuted, fontFamily: fonts.interfaceSemiBold, fontSize: typeScale.micro, textTransform: 'uppercase', letterSpacing: 0.6 },
+  costFilterRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  costFilterCopy: { flex: 1, color: colors.textMuted, fontFamily: fonts.interface, fontSize: typeScale.micro, lineHeight: 16 },
+  chipRow: { gap: spacing.sm, alignItems: 'center', paddingBottom: spacing.xs },
+  chip: { paddingVertical: spacing.sm, paddingHorizontal: spacing.md, minHeight: 44, justifyContent: 'center', alignItems: 'center', borderRadius: radius.pill, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  chipSelected: { borderColor: colors.brand, backgroundColor: colors.surfaceElevated },
+  chipText: { color: colors.textSecondary, fontFamily: fonts.interfaceMedium, fontSize: typeScale.caption },
+  chipTextSelected: { color: colors.brand },
+  card: { backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, overflow: 'hidden' },
+  cardReady: { borderColor: colors.brandDeep, backgroundColor: colors.surfaceElevated },
+  cardBody: { gap: spacing.sm, padding: spacing.md },
+  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  nameBlock: { flex: 1, gap: 3 },
+  name: { color: colors.textPrimary, fontFamily: fonts.interfaceSemiBold, fontSize: typeScale.body },
+  vendor: { color: colors.textMuted, fontFamily: fonts.interface, fontSize: typeScale.micro },
+  chevron: { width: 22, alignItems: 'center' },
+  pills: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
+  desc: { color: colors.textSecondary, fontFamily: fonts.interface, fontSize: typeScale.caption, lineHeight: 19 },
+  detail: { color: colors.textMuted, fontFamily: fonts.interface, fontSize: typeScale.micro, lineHeight: 16 },
+  launchButton: { marginHorizontal: spacing.md, marginBottom: spacing.md, backgroundColor: colors.brand, borderRadius: radius.md, minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm },
+  launchText: { color: colors.bg, fontFamily: fonts.interfaceSemiBold, fontSize: typeScale.body },
+  pressed: { opacity: 0.72 },
+  empty: { padding: spacing.xl, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, alignItems: 'center', gap: spacing.sm },
+});

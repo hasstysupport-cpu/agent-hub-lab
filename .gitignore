@@ -1,0 +1,8 @@
+# Build output and credentials
+node_modules/
+android/
+artifacts/
+shots/
+*.apk
+.env*
+*.keystore

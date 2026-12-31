@@ -1,0 +1,22 @@
+{
+  "name": "agent-hub",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Agent Hub mobile-only beta build and test source",
+  "workspaces": [
+    "packages/protocol",
+    "packages/design-system",
+    "packages/agent-registry",
+    "packages/memory",
+    "packages/workspace",
+    "packages/data-client",
+    "packages/catalog"
+  ],
+  "scripts": {
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "mobile:typecheck": "npm --prefix apps/mobile run typecheck"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

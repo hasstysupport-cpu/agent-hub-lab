@@ -1,0 +1,39 @@
+{
+  "expo": {
+    "name": "Agent Hub",
+    "slug": "agent-hub",
+    "version": "1.0.2",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "scheme": "agenthub",
+    "backgroundColor": "#0B0F17",
+    "android": {
+      "package": "ai.agenthub.app",
+      "versionCode": 2,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0B0F17"
+      },
+      "permissions": [
+        "INTERNET"
+      ],
+      "softwareKeyboardLayoutMode": "resize"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-font",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash.png",
+          "imageWidth": 200,
+          "resizeMode": "contain",
+          "backgroundColor": "#0B0F17"
+        }
+      ],
+      "expo-status-bar"
+    ]
+  }
+}
