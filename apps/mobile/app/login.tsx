@@ -5,6 +5,7 @@ import { ArrowLeft, GitBranch, ShieldCheck, KeyRound } from 'lucide-react-native
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { getStringAsync } from 'expo-clipboard';
 import { Button, TextField, SectionTitle, Card } from '../src/components/ui';
+import { LegalLinks } from '../src/components/LegalLinks';
 import { connectingForLaunch, explicitLaunchAgent } from '../src/catalog/launch-intent';
 import { mobileAgentName } from '../src/catalog/mobile-launch';
 import { useI18n } from '../src/i18n';
@@ -113,6 +114,7 @@ export default function Login() {
         />
 
         <View style={styles.security}><ShieldCheck size={17} color={colors.accent}/><Text style={styles.securityText}>{isRTL ? 'يُحفظ في التخزين الآمن على الجهاز.' : 'Stored in the device’s secure keychain.'}</Text></View>
+        <LegalLinks />
         {error ? <Text style={styles.error} accessibilityRole="alert">{error}</Text> : null}
         <Button title={t('login_connect')} onPress={connect} loading={busy} disabled={!token.trim() || busy} style={{ marginTop: spacing.lg }}/>
         </Card>
