@@ -4,6 +4,9 @@ on:
     branches: [verify-native-preview-profile-2026-12-31]
 permissions:
   contents: read
+concurrency:
+  group: preview-profile-qa
+  cancel-in-progress: true
 jobs:
   android-profile:
     runs-on: ubuntu-24.04
@@ -60,4 +63,9 @@ jobs:
             adb shell am start -n ai.agenthub.profileqa/.ProfileQa
             sleep 8
             adb logcat -d -s AH_PROFILE_QA:I | tee profile-qa-result.txt
-            if grep -q PROFILE_UNSUPPORTED_FAIL_CLOSED profile-qa-result.txt; then echo 'Unsupported WebView, fail closed.'; else grep -q PROFILE_COOKIE_ISOLATION_PASS profile-qa-result.txt && grep -q PROFILE_DELETE_PASS profile-qa-result.txt && ! grep -q PROFILE_FAIL profile-qa-result.txt; fi
+            if grep -q PROFILE_UNSUPPORTED_FAIL_CLOSED profile-qa-result.txt; then echo 'Unsupported WebView, fail closed.'; else grep -q PROFILE_COOKIE_ISOLATION_PASS profile-qa-result.txt && grep -q PROFILE_COOKIE_CLEAR_PASS profile-qa-result.txt && grep -q PROFILE_TEARDOWN_PASS profile-qa-result.txt && ! grep -q PROFILE_FAIL profile-qa-result.txt; fi
+            adb shell am force-stop ai.agenthub.profileqa
+            adb shell am start -n ai.agenthub.profileqa/.ProfileQa
+            sleep 4
+            adb logcat -d -s AH_PROFILE_QA:I | tee profile-qa-result.txt
+            if grep -q PROFILE_UNSUPPORTED_FAIL_CLOSED profile-qa-result.txt; then echo 'Unsupported WebView, fail closed.'; else grep -q PROFILE_FRESH_PROCESS_DELETE_PASS profile-qa-result.txt && ! grep -q PROFILE_FAIL profile-qa-result.txt; fi
