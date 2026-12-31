@@ -36,6 +36,13 @@ export const TERMINAL_APP_JS = `
   if (window.__ahEnhanceBidi) window.__ahEnhanceBidi(term, el);
   fit.fit();
 
+  // Mobile IME sends through xterm's standard onData path; only actual remote
+  // bytes are written into the terminal. Older browser fallback stays stock.
+  var mobileInput = typeof window.__ahInstallMobileIme === 'function'
+    ? window.__ahInstallMobileIme(term, el, function (d) { term.input(d, true); }) : null;
+  window.__ahResetInput = function () { if (mobileInput) mobileInput.reset(); };
+  window.__ahInputEnabled = function (enabled) { if (mobileInput) mobileInput.setEnabled(enabled); };
+  window.__ahSendKey = function (data) { if (mobileInput) mobileInput.externalKey(data); else term.input(data, true); };
   term.onData(function (d) { post({ type: 'input', data: d }); });
 
   window.__ahWrite = function (s) { term.write(s); };
@@ -100,7 +107,7 @@ export const TERMINAL_APP_JS = `
   window.__ahSetSelecting = function (enabled) {
     selecting = !!enabled; anchor = null; pointerId = null;
     wrap.style.touchAction = selecting ? 'none' : '';
-    if (selecting) term.blur();
+    if (selecting) { window.__ahResetInput(); term.blur(); }
   };
   window.__ahFocus = function () { term.focus(); };
   window.__ahGetSelection = function (mode) {

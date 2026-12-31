@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -17,6 +19,8 @@ import java.nio.charset.StandardCharsets;
 public final class TerminalWebViewSmoke extends Activity {
   private WebView web;
   private boolean ready;
+  private boolean imeStarted;
+  private final StringBuilder inputBytes=new StringBuilder();
   private static final String TAG="AH_TERMINAL_QA";
   private static final String AR="مرحبا بالعالم";
   private static final String MIXED="git status ثم افتح الملف 123";
@@ -55,7 +59,27 @@ public final class TerminalWebViewSmoke extends Activity {
         runOnUiThread(()->web.evaluateJavascript("JSON.stringify({width:document.querySelector('.xterm-screen').getBoundingClientRect().width,height:document.querySelector('.xterm-screen').getBoundingClientRect().height,viewport:innerHeight})", value->Log.i(TAG,"SCREEN "+value)));
         runOnUiThread(()->web.evaluateJavascript("(function(){var a=[...document.querySelectorAll('.ah-arabic-run')].find(e=>e.textContent==='مرحبا بالعالم');return !!(a&&getComputedStyle(a).direction==='rtl'&&getComputedStyle(a).unicodeBidi==='isolate'&&document.fonts.check('15px AH Arabic','مرحبا'));})()", value->Log.i(TAG,"true".equals(value)?"TERMINAL_QA_PASS_RTL_FONT":"TERMINAL_QA_FAIL rtl font")));
       }
-      if ("input".equals(type)) Log.i(TAG,"INPUT_RECEIVED "+msg.optString("data").length());
+      if ("input".equals(type)) {
+        String data=msg.optString("data");inputBytes.append(data);
+        Log.i(TAG,"INPUT_RECEIVED "+data.length());
+        if (!imeStarted && inputBytes.toString().equals("terminalQA")) {
+          imeStarted=true;
+          Log.i(TAG,"TERMINAL_QA_PASS_HARDWARE_TEXT");
+          // Use Android’s actual WebView InputConnection after a physical adb
+          // touch/key path. No direct DOM input event or local echo is injected.
+          web.postDelayed(()->{
+            try {
+              InputConnection c=web.onCreateInputConnection(new EditorInfo());
+              if(c==null) {Log.e(TAG,"TERMINAL_QA_FAIL no native input connection");return;}
+              boolean first=c.setComposingText("كت",1);
+              boolean second=c.setComposingText("كتابة",1);
+              boolean end=c.finishComposingText();
+              if(!first||!second||!end)Log.e(TAG,"TERMINAL_QA_FAIL native composition rejected");
+            }catch(Exception e){Log.e(TAG,"TERMINAL_QA_FAIL native composition",e);}
+          },500);
+        }
+        if (imeStarted && inputBytes.toString().equals("terminalQAكتابة")) Log.i(TAG,"TERMINAL_QA_PASS_NATIVE_IME");
+      }
     } catch (Exception e) {Log.e(TAG,"TERMINAL_QA_FAIL bridge",e);}
   }
 }

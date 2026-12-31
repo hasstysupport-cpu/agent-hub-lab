@@ -44,8 +44,13 @@ adb exec-out screencap -p > shots/08-terminal-android-arabic.png
 # Actual keyboard path: tap the WebView, send synthetic ASCII without credentials.
 adb shell input tap 150 250
 adb shell input text terminalQA
-sleep 1
-adb logcat -d -s AH_TERMINAL_QA:I >> shots/terminal-webview-log.txt
-# A native PTY echo is not simulated here; actual bridge emits user data.
-grep -q INPUT_RECEIVED shots/terminal-webview-log.txt
+for i in $(seq 1 20); do
+  adb logcat -d -s AH_TERMINAL_QA:I > shots/terminal-webview-log.txt
+  if grep -q TERMINAL_QA_PASS_NATIVE_IME shots/terminal-webview-log.txt; then break; fi
+  if grep -q TERMINAL_QA_FAIL shots/terminal-webview-log.txt; then cat shots/terminal-webview-log.txt; exit 1; fi
+  sleep 1
+done
+# Native WebView actual input bytes; no fabricated PTY echo or provider usage.
+grep -q TERMINAL_QA_PASS_HARDWARE_TEXT shots/terminal-webview-log.txt
+grep -q TERMINAL_QA_PASS_NATIVE_IME shots/terminal-webview-log.txt
 adb shell am force-stop ai.agenthub.terminalqa

@@ -6,6 +6,7 @@
 import { XTERM_JS } from '../../assets/terminal/xterm';
 import { XTERM_CSS } from '../../assets/terminal/xterm-css';
 import { FIT_JS } from '../../assets/terminal/fit';
+import { TERMINAL_MOBILE_IME_JS } from '../../assets/terminal/mobile-ime';
 import { TERMINAL_APP_JS } from '../../assets/terminal/app';
 import { TERMINAL_RTL_JS } from '../../assets/terminal/rtl-renderer';
 import { ARABIC_FONT_URL } from '../../assets/terminal/arabic-font';
@@ -68,6 +69,7 @@ html, body {
 <script>${XTERM_JS}</script>
 <script>${FIT_JS}</script>
 <script>${TERMINAL_RTL_JS}</script>
+<script>${TERMINAL_MOBILE_IME_JS}</script>
 <script>${TERMINAL_APP_JS}</script>
 </body>
 </html>`;
