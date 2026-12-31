@@ -3,6 +3,12 @@ name: Agent Hub Android beta
 on:
   push:
     branches: [android-beta-build-2026-12-31]
+    paths:
+      - 'apps/mobile/**'
+      - 'packages/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.base.json'
   workflow_dispatch:
 permissions:
   contents: read
