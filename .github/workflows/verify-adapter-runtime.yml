@@ -1,0 +1,26 @@
+name: Agent adapter runtime verification
+on:
+  push:
+    branches: [verify-agent-adapters-2026-12-31]
+    paths: ['apps/mobile/src/workflow/agent-hub-codex.workflow.ts','scripts/verify-adapter-runtime.py','.github/workflows/verify-adapter-runtime.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        agent: [amp, cursor, goose, junie]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - name: Actual bundled runtime install, version check, native no-input startup
+        env:
+          PROBE: ${{ matrix.agent }}
+        run: python3 scripts/verify-adapter-runtime.py "$PROBE"
