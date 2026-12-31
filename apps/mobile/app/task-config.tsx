@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, StyleSheet, Text, View } from 'react-native';
+import { Alert, Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { setStringAsync } from 'expo-clipboard';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -7,7 +7,7 @@ import { Button, Card, TextField } from '../src/components/ui';
 import { useI18n } from '../src/i18n';
 import { colors, spacing, typeScale, theme } from '../src/theme';
 import { createSession, GatewayError } from '../src/services/gateway';
-import { dispatchWorkflow, AGENT_HUB_WORKFLOW_FILE } from '../src/services/github';
+import { dispatchWorkflow, AGENT_HUB_WORKFLOW_FILE, AGENT_HUB_WORKFLOW_PATH, inspectAgentHubWorkflow, applyReviewedAgentHubWorkflow, type AgentHubWorkflowState } from '../src/services/github';
 import { getPat, getGatewayUrl, saveSessionCredential } from '../src/services/secure-store';
 import { useSessionStore } from '../src/services/session-store';
 import { workspaceCheckpoints } from '../src/services/workspace-checkpoint';
@@ -35,6 +35,63 @@ export default function TaskConfig() {
   }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [workflow, setWorkflow] = useState<AgentHubWorkflowState | null>(null);
+  const [workflowChecking, setWorkflowChecking] = useState(true);
+  const [workflowError, setWorkflowError] = useState('');
+  const repoRef = React.useRef({ repo, ref });
+  repoRef.current = { repo, ref };
+  const sameTarget = (targetRepo: string, targetRef: string) => repoRef.current.repo === targetRepo && repoRef.current.ref === targetRef;
+
+  const checkWorkflow = async () => {
+    const targetRepo = repo, targetRef = ref;
+    setWorkflow(null);
+    setWorkflowChecking(true);
+    setWorkflowError('');
+    try {
+      const pat = await getPat();
+      if (!pat) throw new Error(isRTL ? 'سجّل الدخول على GitHub أولًا.' : 'Sign in to GitHub first.');
+      const state = await inspectAgentHubWorkflow(pat, targetRepo, targetRef);
+      if (sameTarget(targetRepo, targetRef)) setWorkflow(state);
+    } catch (e) {
+      if (sameTarget(targetRepo, targetRef)) setWorkflowError(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (sameTarget(targetRepo, targetRef)) setWorkflowChecking(false);
+    }
+  };
+  useEffect(() => { void checkWorkflow(); }, [repo, ref]);
+
+  const reviewWorkflow = () => {
+    if (!workflow || workflow.status === 'current' || busy || workflowChecking) return;
+    const reviewed = workflow, targetRepo = repo, targetRef = ref;
+    const upgrade = reviewed.status === 'update';
+    Alert.alert(
+      isRTL ? (upgrade ? 'تحديث ملف التشغيل؟' : 'تثبيت ملف التشغيل؟') : (upgrade ? 'Upgrade runner workflow?' : 'Install runner workflow?'),
+      isRTL
+        ? `سيتم ${upgrade ? 'استبدال' : 'إضافة'} الملف ${AGENT_HUB_WORKFLOW_PATH} فقط في ${targetRepo} على الفرع ${targetRef}. لن تُغيّر ملفات مشروعك الأخرى، ولن تبدأ جلسة تلقائيًا.`
+        : `Only ${AGENT_HUB_WORKFLOW_PATH} will be ${upgrade ? 'replaced' : 'added'} in ${targetRepo} on ${targetRef}. No other project files change, and no session starts automatically.`,
+      [{ text: isRTL ? 'إلغاء' : 'Cancel', style: 'cancel' }, {
+        text: isRTL ? 'تأكيد' : 'Confirm',
+        onPress: async () => {
+          if (!sameTarget(targetRepo, targetRef)) return;
+          setWorkflowChecking(true);
+          setWorkflowError('');
+          try {
+            const pat = await getPat();
+            if (!pat) throw new Error('GitHub sign-in required.');
+            const state = await applyReviewedAgentHubWorkflow(pat, targetRepo, targetRef, reviewed);
+            if (sameTarget(targetRepo, targetRef)) setWorkflow(state);
+          } catch (e) {
+            if (sameTarget(targetRepo, targetRef)) {
+              setWorkflow(null);
+              setWorkflowError(e instanceof Error ? e.message : String(e));
+            }
+          } finally {
+            if (sameTarget(targetRepo, targetRef)) setWorkflowChecking(false);
+          }
+        },
+      }],
+    );
+  };
   useEffect(() => {
     if (!resumeSessionId) return;
     let cancelled = false;
@@ -52,6 +109,13 @@ export default function TaskConfig() {
       const pat = await getPat();
       if (!pat) {
         router.replace('/login');
+        return;
+      }
+      // Re-check before creating a session. Do not silently replace a workflow.
+      const preflight = await inspectAgentHubWorkflow(pat, repo, ref);
+      setWorkflow(preflight);
+      if (preflight.status !== 'current') {
+        setError(isRTL ? 'ثبّت أو حدّث ملف التشغيل أولًا.' : 'Install or upgrade the runner workflow before launching.');
         return;
       }
       // The branch may have changed while the user reviewed the prompt.
@@ -97,7 +161,7 @@ export default function TaskConfig() {
   };
 
   return (
-    <View style={[styles.screen, { paddingTop: insets.top + spacing.md }]}>
+    <ScrollView style={styles.screen} contentContainerStyle={{ paddingTop: insets.top + spacing.md, paddingBottom: insets.bottom + spacing.xxl }} keyboardShouldPersistTaps="handled">
       <View style={{ paddingHorizontal: spacing.lg }}>
         <Text style={styles.title}>{t('task_title')}</Text>
 
@@ -124,6 +188,19 @@ export default function TaskConfig() {
           </View>
         </Card>
 
+        <Card style={{ marginTop: spacing.md }}>
+          <View style={{ gap: spacing.sm }}>
+            <Text style={styles.title}>{isRTL ? 'ملف تشغيل الوكيل' : 'Runner workflow'}</Text>
+            <Text style={styles.muted}>{workflowChecking ? (isRTL ? 'جاري الفحص...' : 'Checking selected branch...') : workflow?.status === 'current' ? (isRTL ? 'جاهز · الإصدار الحالي مثبت' : 'Ready · current version installed') : workflow?.status === 'missing' ? (isRTL ? 'ملف التشغيل غير مثبت' : 'Runner workflow not installed') : workflow?.status === 'update' ? (isRTL ? 'يلزم تحديث ملف التشغيل' : 'Runner workflow needs an update') : (isRTL ? 'تعذّر التحقق' : 'Not verified')}</Text>
+            <Text style={styles.note}>{isRTL ? 'الخطوة 1: جهّز ملف التشغيل. الخطوة 2: ابدأ الجلسة، وسيتولى المشغّل تثبيت Codex. الخطوة 3: افتح واجهة Codex الأصلية واختر تسجيل الدخول بنفسك.' : '1. Prepare the runner workflow. 2. Launch the session and the runner installs Codex. 3. Open the original Codex interface and choose how to sign in.'}</Text>
+            {workflow?.status === 'update' ? <Button title={isRTL ? 'مراجعة الملف على GitHub' : 'Review existing file on GitHub'} variant="secondary" onPress={() => {
+              if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) void Linking.openURL(`https://github.com/${repo}/blob/${encodeURIComponent(ref)}/${AGENT_HUB_WORKFLOW_PATH}`).catch(() => setWorkflowError('Could not open GitHub.'));
+            }} /> : null}
+            {workflow && workflow.status !== 'current' ? <Button title={workflow.status === 'missing' ? (isRTL ? 'تثبيت ملف التشغيل' : 'Install runner workflow') : (isRTL ? 'تحديث ملف التشغيل' : 'Upgrade runner workflow')} onPress={reviewWorkflow} disabled={busy || workflowChecking} /> : null}
+            {!workflow && !workflowChecking ? <Button title={isRTL ? 'إعادة الفحص' : 'Check again'} variant="secondary" onPress={checkWorkflow} /> : null}
+            {workflowError ? <Text style={styles.error}>{workflowError}</Text> : null}
+          </View>
+        </Card>
         <View style={{ marginTop: spacing.lg }}>
           <TextField
             label={`${t('task_prompt_label')}`}
@@ -150,10 +227,10 @@ export default function TaskConfig() {
               Alert.alert(isRTL ? 'تم النسخ' : 'Copied', isRTL ? 'الصق عند جاهزية الوكيل، وليس في شاشة تسجيل الدخول.' : 'Paste when the agent is ready, not in its sign-in prompt.');
             } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
           }} style={{ marginTop: spacing.sm }} /> : null}
-        <Button title={t('task_launch')} onPress={launch} disabled={!resumeReady || busy} loading={busy} style={{ marginTop: spacing.xl }} />
+        <Button title={t('task_launch')} onPress={launch} disabled={!resumeReady || busy || workflowChecking || workflow?.status !== 'current'} loading={busy} style={{ marginTop: spacing.xl }} />
         <Text style={styles.limitNote}>{t('task_limit_note')}</Text>
       </View>
-    </View>
+    </ScrollView>
   );
 }
 

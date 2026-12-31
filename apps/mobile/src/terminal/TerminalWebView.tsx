@@ -12,7 +12,9 @@ export interface TerminalHandle {
   writeChunk: (text: string) => void;
   setFontSize: (px: number) => void;
   clear: () => void;
-  copySelection: () => void;
+  copySelection: (mode?: 'selection' | 'visible' | 'auto') => void;
+  setSelecting: (enabled: boolean) => void;
+  focusTerminal: () => void;
 }
 
 export interface TerminalWebViewProps {
@@ -20,7 +22,7 @@ export interface TerminalWebViewProps {
   onReady?: () => void;
   onSize?: (cols: number, rows: number) => void;
   onInput?: (data: string) => void;
-  onSelection?: (text: string) => void;
+  onSelection?: (text: string, kind: 'selection' | 'visible') => void;
 }
 
 const escapeForInject = (s: string): string => JSON.stringify(s).slice(1, -1);
@@ -31,28 +33,64 @@ export const TerminalWebView = forwardRef<TerminalHandle, TerminalWebViewProps>(
   function TerminalWebView({ initialFontSize, onReady, onSize, onInput, onSelection }, ref) {
     const webRef = useRef<RnWebView>(null);
     const [html] = useState(() => buildTerminalHtml(initialFontSize));
+    const ready = useRef(false);
+    const history = useRef<string[]>([]);
+    const historyChars = useRef(0);
+    const font = useRef(initialFontSize);
+    const selecting = useRef(false);
 
     const inject = useCallback((js: string) => {
       webRef.current?.injectJavaScript(`(function(){try{${js}}catch(e){}})();true;`);
     }, []);
 
+    const write = useCallback((text: string) => {
+      inject(`window.__ahWrite&&window.__ahWrite("${escapeForInject(text)}");`);
+    }, [inject]);
+    const applyFont = useCallback(() => {
+      inject(`window.__ahFontSize&&window.__ahFontSize(${Math.round(font.current)});`);
+    }, [inject]);
+    const applySelection = useCallback(() => {
+      inject(`window.__ahSetSelecting&&window.__ahSetSelecting(${selecting.current});`);
+    }, [inject]);
+
     useImperativeHandle(
       ref,
       () => ({
         writeChunk: (text: string) => {
-          inject(`window.__ahWrite&&window.__ahWrite("${escapeForInject(text)}");`);
+          // The gateway can replay before the local HTML sends ready. Keep a
+          // bounded local history and replay it after initial load or WebView reload.
+          history.current.push(text);
+          historyChars.current += text.length;
+          while (historyChars.current > 384 * 1024 && history.current.length > 1) {
+            historyChars.current -= history.current.shift()!.length;
+          }
+          if (ready.current) write(text);
         },
         setFontSize: (px: number) => {
-          inject(`window.__ahFontSize&&window.__ahFontSize(${Math.round(px)});`);
+          font.current = px;
+          if (ready.current) applyFont();
         },
         clear: () => {
-          inject(`window.__ahClear&&window.__ahClear();`);
+          history.current = [];
+          historyChars.current = 0;
+          if (ready.current) inject('window.__ahClear&&window.__ahClear();');
         },
-        copySelection: () => {
-          inject(`window.__ahGetSelection&&window.__ahGetSelection();`);
+        copySelection: (mode = 'auto') => {
+          if (!ready.current) {
+            onSelection?.('', mode === 'visible' ? 'visible' : 'selection');
+            return;
+          }
+          inject(`window.__ahGetSelection&&window.__ahGetSelection(${JSON.stringify(mode)});`);
+        },
+        setSelecting: (enabled) => {
+          selecting.current = enabled;
+          if (ready.current) applySelection();
+        },
+        focusTerminal: () => {
+          if (ready.current) inject('window.__ahFocus&&window.__ahFocus();');
         },
       }),
-      [inject],
+      [inject, write, applyFont, applySelection, onSelection],
     );
 
     const onMessage = (e: WebViewMessageEvent) => {
@@ -62,11 +100,18 @@ export const TerminalWebView = forwardRef<TerminalHandle, TerminalWebViewProps>(
           data?: string;
           cols?: number;
           rows?: number;
+          kind?: 'selection' | 'visible';
         };
-        if (msg.type === 'ready' && onReady) onReady();
+        if (msg.type === 'ready' && !ready.current) {
+          ready.current = true;
+          applyFont();
+          applySelection();
+          for (const text of history.current) write(text);
+          onReady?.();
+        }
         if (msg.type === 'size' && onSize) onSize(msg.cols || 0, msg.rows || 0);
         if (msg.type === 'input' && onInput && msg.data) onInput(msg.data);
-        if (msg.type === 'selection' && onSelection) onSelection(msg.data || '');
+        if (msg.type === 'selection' && onSelection) onSelection(typeof msg.data === 'string' ? msg.data : '', msg.kind === 'visible' ? 'visible' : 'selection');
       } catch {
         /* malformed bridge message */
       }
@@ -86,6 +131,7 @@ export const TerminalWebView = forwardRef<TerminalHandle, TerminalWebViewProps>(
           allowUniversalAccessFromFileURLs={false}
           mixedContentMode="never"
           onMessage={onMessage}
+          onLoadStart={() => { ready.current = false; }}
           onError={(e: { nativeEvent: { description?: string } }) => console.warn('[terminal] webview error', e.nativeEvent.description)}
           renderError={() => <View style={{ flex: 1, backgroundColor: '#0A0E15' }} />}
           style={{ flex: 1, backgroundColor: '#0A0E15' }}

@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Search, ChevronRight, TerminalSquare } from 'lucide-react-native';
+import { Search, ChevronRight, TerminalSquare, BookOpen } from 'lucide-react-native';
 import { AGENT_CATALOG } from '@agenthub/catalog';
 import type { AgentCatalogItem } from '@agenthub/catalog';
 import { CatalogMark, Pill, SURFACE_LABEL } from './ui';
@@ -57,23 +57,23 @@ export function ToolDirectory({ isRTL, onDetails, onLaunch, initialEvidence = 'a
   const ready = useMemo(() => AGENT_CATALOG.filter(item => agentReadiness(item).launchHere).length, []);
   return (
     <View style={styles.container}>
-      <View style={styles.summary}>
+      <View style={[styles.summary, isRTL && styles.rowRTL]}>
         <View style={styles.summaryIcon}><TerminalSquare size={20} color={colors.accent} /></View>
         <View style={styles.summaryText}>
           <Text style={[styles.summaryTitle, isRTL && styles.alignRTL]}>{isRTL ? 'دليل الأدوات والبيئات' : 'Agent & IDE directory'}</Text>
           <Text style={[styles.summaryNote, isRTL && styles.alignRTL]}>{AGENT_CATALOG.length} {isRTL ? 'منتج في الدليل' : 'catalog entries'} · {ready} {isRTL ? 'متاح للتشغيل هنا' : 'ready here'}</Text>
         </View>
       </View>
-      <View style={styles.search}>
+      <View style={[styles.search, isRTL && styles.rowRTL]}>
         <Search size={18} color={colors.textMuted} />
-        <View style={{ flex: 1 }}><TextField placeholder={isRTL ? 'ابحث عن الاسم أو المزود أو النوع' : 'Search tool, vendor or surface'} value={query} onChangeText={setQuery} autoCorrect={false} /></View>
+        <View style={{ flex: 1 }}><TextField placeholder={isRTL ? 'ابحث عن الاسم أو المزود أو النوع' : 'Search tool, vendor or surface'} value={query} onChangeText={setQuery} autoCorrect={false} style={{ textAlign: isRTL ? 'right' : 'left' }} /></View>
       </View>
       <Text style={[styles.filterLabel, isRTL && styles.alignRTL]}>{isRTL ? 'نوع الأداة' : 'Tool surface'}</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow} keyboardShouldPersistTaps="handled">
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.chipRow, isRTL && styles.rowRTL]} keyboardShouldPersistTaps="handled">
         {TOOL_CHIPS.map(chip => <Chip key={chip.id} text={isRTL ? chip.ar : chip.en} selected={kind === chip.id} onPress={() => setKind(chip.id)} />)}
       </ScrollView>
       <Text style={[styles.filterLabel, isRTL && styles.alignRTL]}>{isRTL ? 'حالة التحقق' : 'Verification'}</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow} keyboardShouldPersistTaps="handled">
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.chipRow, isRTL && styles.rowRTL]} keyboardShouldPersistTaps="handled">
         {EVIDENCE_CHIPS.map(chip => <Chip key={chip.id} text={isRTL ? chip.ar : chip.en} selected={evidence === chip.id} onPress={() => setEvidence(chip.id)} />)}
       </ScrollView>
       <View style={[styles.costFilterRow, isRTL && styles.rowRTL]}><Text style={[styles.costFilterCopy, isRTL && styles.alignRTL]}>{isRTL ? 'تكلفة النماذج مستقلة عن التشغيل' : 'Provider cost is separate from launch readiness'}</Text><Chip text={isRTL ? 'مجاني فقط' : 'Free tier only'} selected={freeOnly} onPress={() => setFreeOnly(value => !value)} /></View>
@@ -92,10 +92,15 @@ export function ToolDirectory({ isRTL, onDetails, onLaunch, initialEvidence = 'a
               </View>
               <View style={styles.chevron}><ChevronRight size={19} color={colors.textMuted} style={isRTL ? { transform: [{ rotate: '180deg' }] } : undefined} /></View>
             </View>
-            <View style={styles.pills}><Pill text={state.label} tone={state.tone} /><CostBadge kind={cost.kind} isRTL={isRTL}/></View>
-            <View style={styles.pills}>{item.surfaces.slice(0, 3).map(surface => <Pill key={surface} text={SURFACE_LABEL[surface] ?? surface} />)}</View>
+            <View style={[styles.pills, isRTL && styles.rowRTL]}><Pill text={state.label} tone={state.tone} /><CostBadge kind={cost.kind} isRTL={isRTL}/></View>
+            <View style={[styles.pills, isRTL && styles.rowRTL]}>{item.surfaces.slice(0, 3).map(surface => <Pill key={surface} text={SURFACE_LABEL[surface] ?? surface} />)}</View>
             <Text style={[styles.desc, isRTL && styles.alignRTL]} numberOfLines={2}>{item.shortDescription}</Text>
             <Text style={[styles.detail, isRTL && styles.alignRTL]}>{state.detail}</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel={`${item.name}, ${isRTL ? 'دليل التثبيت والتشغيل' : 'install and launch guide'}`} onPress={() => onDetails(item)} style={({ pressed }) => [styles.guideButton, verdict.launchHere && styles.guideReady, isRTL && styles.rowRTL, pressed && styles.pressed]}>
+            <BookOpen size={18} color={verdict.launchHere ? colors.bg : colors.brand} />
+            <Text style={[styles.guideText, verdict.launchHere && styles.guideReadyText]}>{verdict.launchHere ? (isRTL ? 'دليل التثبيت والتشغيل' : 'Install & launch guide') : (isRTL ? 'الإعداد والتعليمات الرسمية' : 'Setup & official guide')}</Text>
+            <ChevronRight size={17} color={verdict.launchHere ? colors.bg : colors.textMuted} style={isRTL ? { transform: [{ rotate: '180deg' }] } : undefined} />
           </Pressable>
           {verdict.launchHere && onLaunch ? <Pressable accessibilityRole="button" accessibilityLabel={isRTL ? 'متابعة باستخدام Codex' : 'Continue with Codex'} onPress={() => onLaunch(item)} style={({ pressed }) => [styles.launchButton, pressed && styles.pressed]}>
             <TerminalSquare size={17} color={colors.bg} /><Text style={styles.launchText}>{isRTL ? 'متابعة باستخدام Codex' : 'Continue with Codex'}</Text>
@@ -108,7 +113,7 @@ export function ToolDirectory({ isRTL, onDetails, onLaunch, initialEvidence = 'a
 }
 
 const styles = StyleSheet.create({
-  container: { gap: spacing.md },
+  container: { gap: spacing.md, direction: 'ltr' },
   alignRTL: { textAlign: 'right' },
   rowRTL: { flexDirection: 'row-reverse' },
   summary: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md, backgroundColor: colors.bgSecondary, borderColor: colors.border, borderWidth: 1, borderRadius: radius.lg },
@@ -136,6 +141,10 @@ const styles = StyleSheet.create({
   pills: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
   desc: { color: colors.textSecondary, fontFamily: fonts.interface, fontSize: typeScale.caption, lineHeight: 19 },
   detail: { color: colors.textMuted, fontFamily: fonts.interface, fontSize: typeScale.micro, lineHeight: 16 },
+  guideButton: { marginHorizontal: spacing.md, marginBottom: spacing.md, minHeight: 44, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.bgSecondary, flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.sm, gap: spacing.sm },
+  guideReady: { backgroundColor: colors.brand, borderColor: colors.brand },
+  guideText: { flex: 1, color: colors.brand, fontFamily: fonts.interfaceSemiBold, fontSize: typeScale.caption },
+  guideReadyText: { color: colors.bg },
   launchButton: { marginHorizontal: spacing.md, marginBottom: spacing.md, backgroundColor: colors.brand, borderRadius: radius.md, minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm },
   launchText: { color: colors.bg, fontFamily: fonts.interfaceSemiBold, fontSize: typeScale.body },
   pressed: { opacity: 0.72 },

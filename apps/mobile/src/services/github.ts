@@ -380,13 +380,13 @@ export async function putFile(
   repo: string,
   path: string,
   content: string,
-  { message, branch }: { message: string; branch: string },
+  { message, branch, sha }: { message: string; branch: string; sha?: string },
 ): Promise<void> {
   const encodedPath = path.split('/').map(encodeURIComponent).join('/');
   await request<unknown>(token, `/repos/${repo}/contents/${encodedPath}`, {
     method: 'PUT',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ message, content: toBase64Utf8(content), branch }),
+    body: JSON.stringify({ message, content: toBase64Utf8(content), branch, ...(sha ? { sha } : {}) }),
   });
 }
 
@@ -401,6 +401,60 @@ export async function installAgentHubWorkflow(
     message: 'Agent Hub: install the Codex session workflow',
     branch,
   });
+}
+
+/**
+ * Read-only workflow preflight on the selected branch. A 404 is considered
+ * missing only after the exact branch can be read, rather than treating
+ * permission failures as permission to write.
+ */
+export type AgentHubWorkflowState =
+  | { status: 'missing'; sha: null }
+  | { status: 'current' | 'update'; sha: string };
+
+export async function inspectAgentHubWorkflow(
+  token: string,
+  repo: string,
+  branch: string,
+  yaml: string = AGENT_HUB_CODEX_WORKFLOW_YAML,
+): Promise<AgentHubWorkflowState> {
+  const path = AGENT_HUB_WORKFLOW_PATH.split('/').map(encodeURIComponent).join('/');
+  let data: { type: string; sha: string; content: string; encoding: string };
+  try {
+    data = (await request<typeof data>(token, `/repos/${repo}/contents/${path}?ref=${encodeURIComponent(branch)}`)).data;
+  } catch (error) {
+    if (!(error instanceof GithubError) || error.code !== 'not_found') throw error;
+    await getBranchHead(token, repo, branch);
+    return { status: 'missing', sha: null };
+  }
+  if (data.type !== 'file' || !data.sha || data.encoding !== 'base64' || typeof data.content !== 'string') {
+    throw new Error('The Agent Hub workflow is not a readable file. Review it in GitHub before continuing.');
+  }
+  const content = fromBase64Utf8(data.content);
+  return { status: content === yaml ? 'current' : 'update', sha: data.sha };
+}
+
+/** Apply only the file and revision the user explicitly reviewed. */
+export async function applyReviewedAgentHubWorkflow(
+  token: string,
+  repo: string,
+  branch: string,
+  reviewed: AgentHubWorkflowState,
+  yaml: string = AGENT_HUB_CODEX_WORKFLOW_YAML,
+): Promise<AgentHubWorkflowState> {
+  const latest = await inspectAgentHubWorkflow(token, repo, branch, yaml);
+  if (latest.status === 'current') return latest;
+  if (latest.status !== reviewed.status || latest.sha !== reviewed.sha) {
+    throw new Error('The workflow changed after review. Check it again before replacing it.');
+  }
+  await putFile(token, repo, AGENT_HUB_WORKFLOW_PATH, yaml, {
+    message: latest.status === 'missing' ? 'Agent Hub: install session workflow' : 'Agent Hub: upgrade session workflow',
+    branch,
+    ...(latest.sha ? { sha: latest.sha } : {}),
+  });
+  const verified = await inspectAgentHubWorkflow(token, repo, branch, yaml);
+  if (verified.status !== 'current') throw new Error('The updated workflow could not be verified.');
+  return verified;
 }
 
 export function errorMessage(e: unknown): string {

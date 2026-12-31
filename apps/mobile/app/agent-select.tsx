@@ -2,7 +2,7 @@ import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ChevronLeft, FolderGit2, TerminalSquare } from 'lucide-react-native';
+import { ChevronLeft, FolderGit2, TerminalSquare, BookOpen } from 'lucide-react-native';
 import { Button } from '../src/components/ui';
 import { AGENT_CATALOG } from '@agenthub/catalog';
 import { EnvironmentMark } from '../src/components/mark';
@@ -12,6 +12,7 @@ import { useI18n } from '../src/i18n';
 import { colors, fonts, radius, spacing, typeScale } from '../src/theme';
 
 function readRepo(value?: string) {
+  if (typeof value !== 'string') return '';
   try { return decodeURIComponent(value || ''); } catch { return value || ''; }
 }
 
@@ -20,11 +21,12 @@ export default function AgentSelect() {
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ repo?: string; ref?: string }>();
   const repo = readRepo(params.repo);
-  const ref = params.ref || 'main';
+  const ref = typeof params.ref === 'string' ? params.ref : '';
   const { t, isRTL } = useI18n();
   const launchableProject = Boolean(repo.trim() && ref.trim());
   const codex = AGENT_CATALOG.find(item => item.id === 'codex-cli');
   const route = codex ? taskRouteFor(codex, repo, ref) : null;
+  const guideFor = (id: string) => router.push({ pathname: '/catalog/agents/[id]', params: { id, repo, ref } });
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={[styles.body, { paddingTop: insets.top + spacing.sm, paddingBottom: Math.max(insets.bottom, spacing.xxl) }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
@@ -49,20 +51,21 @@ export default function AgentSelect() {
         {launchableProject ? <>
           <View style={[styles.detailRow, isRTL && styles.reverse]}><Text style={styles.label}>{t('task_branch')}</Text><Text style={styles.value}>{ref}</Text></View>
           <View style={[styles.detailRow, isRTL && styles.reverse]}><View style={styles.envLabel}><EnvironmentMark id="linux" /><Text style={styles.label}>{t('agent_env')}</Text></View><Text style={styles.value}>{t('agent_env_value')}</Text></View>
-        </> : <Button title={isRTL ? 'اختر مشروعاً' : 'Choose a project'} onPress={() => router.push('/(tabs)/projects')} />}
+        </> : <Button title={isRTL ? 'اختر المشروع والفرع' : 'Choose project & branch'} onPress={() => router.push('/(tabs)/projects')} />}
         {route ? <Button title={isRTL ? 'متابعة باستخدام Codex' : 'Continue with Codex'} onPress={() => router.push(route)} icon={<TerminalSquare size={18} color={colors.bg} />} /> : null}
-        <View style={styles.notice}>
+        {codex ? <Button title={isRTL ? 'دليل التثبيت والتشغيل' : 'Install & launch guide'} variant="secondary" onPress={() => guideFor(codex.id)} icon={<BookOpen size={18} color={colors.brand}/>}/> : null}
+        <View style={[styles.notice, isRTL && styles.reverse]}>
           <TerminalSquare size={17} color={colors.brand} />
           <Text style={[styles.noticeText, isRTL && styles.rtl]}>{isRTL ? 'مسار Codex CLI هو الوحيد المتصل حالياً؛ الأدوات الأخرى في الدليل للتقييم.' : 'Codex is the connected launch route. Other tools are listed for discovery and verification.'}</Text>
         </View>
       </View>
-      <ToolDirectory isRTL={isRTL} onDetails={item => router.push(`/catalog/agents/${item.id}`)} initialEvidence="all" />
+      <ToolDirectory isRTL={isRTL} onDetails={item => guideFor(item.id)} initialEvidence="all" />
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.bg },
+  screen: { direction: 'ltr', flex: 1, backgroundColor: colors.bg },
   body: { paddingHorizontal: spacing.lg, gap: spacing.lg },
   rtl: { textAlign: 'right' },
   reverse: { flexDirection: 'row-reverse' },

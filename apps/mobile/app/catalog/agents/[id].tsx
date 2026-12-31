@@ -15,6 +15,7 @@ import {
 } from '../../../src/catalog/ui';
 import { SectionTitle } from '../../../src/components/ui';
 import { useI18n } from '../../../src/i18n';
+import { LaunchGuide } from '../../../src/catalog/LaunchGuide';
 import { agentReadiness } from '../../../src/catalog/readiness';
 import { readinessText, CostBadge } from '../../../src/catalog/ToolDirectory';
 import { costAccessFor } from '../../../src/catalog/cost-access';
@@ -40,14 +41,14 @@ export default function CatalogAgentDetail() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { isRTL } = useI18n();
-  const { id } = useLocalSearchParams<{ id?: string }>();
+  const { id, repo, ref } = useLocalSearchParams<{ id?: string; repo?: string; ref?: string }>();
   const item = AGENT_CATALOG.find((entry) => entry.id === String(id ?? ''));
 
   if (!item) {
     return (
       <View style={[styles.screen, { paddingTop: insets.top + spacing.lg }]}>
         <Pressable onPress={() => router.back()}>
-          <Text style={styles.back}>Back</Text>
+          <Text style={[styles.back, isRTL && styles.rtl]}>{isRTL ? 'رجوع' : 'Back'}</Text>
         </Pressable>
         <Text style={styles.missing}>No catalogue entry with that id.</Text>
       </View>
@@ -60,16 +61,16 @@ export default function CatalogAgentDetail() {
   return (
     <View style={[styles.screen, { paddingTop: insets.top + spacing.sm }]}>
       <Pressable onPress={() => router.back()} style={styles.backRow}>
-        <Text style={styles.back}>Back</Text>
+        <Text style={[styles.back, isRTL && styles.rtl]}>{isRTL ? 'رجوع' : 'Back'}</Text>
       </Pressable>
 
       <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
-        <View style={styles.head}>
+        <View style={[styles.head, isRTL && styles.reverse]}>
           <CatalogMark logoId={item.logo.logoId} size={72} />
           <View style={styles.headText}>
-            <Text style={styles.name}>{item.name}</Text>
-            <Text style={styles.vendor}>{item.vendor}</Text>
-            <View style={styles.pillRow}>
+            <Text style={[styles.name, isRTL && styles.rtl]}>{item.name}</Text>
+            <Text style={[styles.vendor, isRTL && styles.rtl]}>{item.vendor}</Text>
+            <View style={[styles.pillRow, isRTL && styles.reverse]}>
               <Pill text={STATUS_LABEL[item.status]} tone={STATUS_TONE[item.status]} />
               <Pill text={item.category} />
             </View>
@@ -77,36 +78,36 @@ export default function CatalogAgentDetail() {
         </View>
 
         <View style={styles.executionBox}>
-          <Text style={styles.executionLabel}>{isRTL ? 'حالة التشغيل في Agent Hub' : 'Execution in Agent Hub'}</Text>
+          <Text style={[styles.executionLabel, isRTL && styles.rtl]}>{isRTL ? 'حالة التشغيل في Agent Hub' : 'Execution in Agent Hub'}</Text>
           <Pill text={readiness.label} tone={readiness.tone} />
-          <Text style={styles.executionDetail}>{readiness.detail}</Text>
-          {verdict.launchHere ? <Text style={styles.executionDetail}>{isRTL ? 'ابدأ من مشروع وفرع في شاشة اختيار الوكيل.' : 'Choose a repository and branch in the agent selector to continue with Codex.'}</Text> : null}
+          <Text style={[styles.executionDetail, isRTL && styles.rtl]}>{readiness.detail}</Text>
         </View>
+        <LaunchGuide item={item} isRTL={isRTL} repo={typeof repo === 'string' ? repo : undefined} ref={typeof ref === 'string' ? ref : undefined}/>
         <View style={styles.executionBox}>
           <Text style={styles.executionLabel}>{isRTL ? 'الوصول والتكلفة' : 'Access & cost'}</Text>
           <CostBadge kind={cost.kind} isRTL={isRTL} />
-          <Text style={styles.executionDetail}>{isRTL ? cost.detailAr : cost.detail}</Text>
+          <Text style={[styles.executionDetail, isRTL && styles.rtl]}>{isRTL ? cost.detailAr : cost.detail}</Text>
           <Text style={styles.usageNote}>{isRTL ? 'سعر المزوّد ليس ضماناً للتشغيل في Agent Hub؛ الحصص والأهلية ورسوم GitHub قد تختلف.' : 'Provider pricing does not establish Agent Hub support. Quotas, account eligibility and GitHub compute costs may vary.'}</Text>
           {cost.checkedAt ? <Text style={styles.usageNote}>{isRTL ? 'آخر مراجعة:' : 'Checked:'} {cost.checkedAt}</Text> : null}
           {cost.sources.map((url, index) => <LinkRow key={url} label={`${isRTL ? 'المصدر الرسمي' : 'Official source'} ${index + 1}`} url={url} />)}
         </View>
         <Text style={styles.desc}>{item.shortDescription}</Text>
 
-        <SectionTitle>Surfaces</SectionTitle>
-        <View style={styles.pillRow}>
+        <SectionTitle>{isRTL ? 'واجهات الاستخدام' : 'Surfaces'}</SectionTitle>
+        <View style={[styles.pillRow, isRTL && styles.reverse]}>
           {item.surfaces.map((surface) => (
             <Pill key={surface} text={SURFACE_LABEL[surface] ?? surface} />
           ))}
         </View>
 
-        <SectionTitle>Runs on</SectionTitle>
-        <View style={styles.pillRow}>
+        <SectionTitle>{isRTL ? 'بيئات التشغيل' : 'Runs on'}</SectionTitle>
+        <View style={[styles.pillRow, isRTL && styles.reverse]}>
           {item.runtimes.map((runtime) => (
             <Pill key={runtime} text={RUNTIME_LABEL[runtime] ?? runtime} />
           ))}
         </View>
 
-        <SectionTitle>Official links</SectionTitle>
+        <SectionTitle>{isRTL ? 'الروابط الرسمية' : 'Official links'}</SectionTitle>
         <View style={styles.linkBox}>
           <LinkRow label="Website" url={item.officialWebsite} />
           <LinkRow label="Docs" url={item.officialDocumentation} />
@@ -121,7 +122,7 @@ export default function CatalogAgentDetail() {
 
         {item.limitations.length > 0 ? (
           <>
-            <SectionTitle>What it does not do</SectionTitle>
+            <SectionTitle>{isRTL ? 'حدود الدعم' : 'What it does not do'}</SectionTitle>
             <View style={styles.list}>
               {item.limitations.map((line) => (
                 <Text key={line} style={styles.listItem}>
@@ -134,12 +135,12 @@ export default function CatalogAgentDetail() {
 
         {item.licensingNote ? (
           <>
-            <SectionTitle>Licence</SectionTitle>
+            <SectionTitle>{isRTL ? 'الترخيص' : 'Licence'}</SectionTitle>
             <Text style={styles.listItem}>{item.licensingNote}</Text>
           </>
         ) : null}
 
-        <SectionTitle>Mark source</SectionTitle>
+        <SectionTitle>{isRTL ? 'مصدر الشعار' : 'Mark source'}</SectionTitle>
         <Text style={styles.listItem}>
           {item.logo.logoId
             ? describeMarkSource(item.logo.logoId) || `${item.logo.sourceKind} — ${item.logo.sourceUrl}`
@@ -150,7 +151,7 @@ export default function CatalogAgentDetail() {
           <Text style={styles.usageNote}>{markUsageNote(item.logo.logoId)}</Text>
         ) : null}
 
-        <SectionTitle>Sources</SectionTitle>
+        <SectionTitle>{isRTL ? 'المصادر' : 'Sources'}</SectionTitle>
         <View style={styles.list}>
           {item.sources.map((source) => (
             <Text key={source} style={styles.sourceLine}>
@@ -164,11 +165,12 @@ export default function CatalogAgentDetail() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.bg, paddingHorizontal: spacing.lg },
+  rtl: { textAlign: 'right' }, reverse: { flexDirection: 'row-reverse' },
+  screen: { direction: 'ltr', flex: 1, backgroundColor: colors.bg, paddingHorizontal: spacing.lg },
   executionBox: { backgroundColor: colors.surfaceElevated, borderColor: colors.border, borderWidth: 1, borderRadius: radius.lg, padding: spacing.md, gap: spacing.sm, marginBottom: spacing.md },
   executionLabel: { color: colors.textPrimary, fontFamily: fonts.interfaceSemiBold, fontSize: typeScale.caption },
   executionDetail: { color: colors.textSecondary, fontSize: typeScale.caption, lineHeight: 19 },
-  backRow: { paddingVertical: spacing.xs },
+  backRow: { minHeight: 44, justifyContent: 'center', paddingVertical: spacing.xs },
   back: { color: colors.brand, fontSize: typeScale.caption, fontFamily: fonts.interfaceMedium },
   body: { paddingBottom: spacing.xxl, gap: 4 },
   head: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.sm },

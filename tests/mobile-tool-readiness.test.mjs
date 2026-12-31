@@ -1,0 +1,118 @@
+/** Tests the actual shared registry/catalog and mobile route gate, without network. */
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = resolve(process.argv[2] || join(fileURLToPath(new URL('.', import.meta.url)), '..'));
+const tsc = process.env.TSC || join(root, 'node_modules/.bin/tsc');
+const scratch = mkdtempSync(join(tmpdir(), 'agenthub-readiness-'));
+const out = join(scratch, 'compiled');
+try {
+  const cfg = join(scratch, 'tsconfig.json');
+  writeFileSync(cfg, JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'CommonJS', moduleResolution: 'Node', strict: true, skipLibCheck: true, baseUrl: root, rootDir: root, outDir: out, paths: { '@agenthub/catalog': ['packages/catalog/src/index.ts'], '@agenthub/agent-registry': ['packages/agent-registry/src/index.ts'] } }, files: [join(root, 'apps/mobile/src/catalog/readiness.ts'), join(root, 'apps/mobile/src/catalog/cost-access.ts'), join(root, 'apps/mobile/src/catalog/launch-guide.ts')] }));
+  execFileSync(tsc, ['--project', cfg], { stdio: 'inherit' });
+  for (const name of ['catalog', 'agent-registry']) {
+    const alias = join(out, 'node_modules/@agenthub', name);
+    mkdirSync(alias, { recursive: true });
+    writeFileSync(join(alias, 'index.js'), `module.exports=require('../../../packages/${name}/src/index.js');\n`);
+  }
+  const require = createRequire(import.meta.url);
+  const { AGENT_CATALOG } = require(join(out, 'packages/catalog/src/index.js'));
+  const { agentReadiness, filterTools, taskRouteFor } = require(join(out, 'apps/mobile/src/catalog/readiness.js'));
+  const item = (id) => { const x = AGENT_CATALOG.find(x => x.id === id); assert.ok(x, id); return x; };
+  let count = 0;
+  const test = (label, run) => { run(); count++; console.log('PASS', label); };
+  test('all real catalog entries get a recognized readiness type', () => {
+    assert.ok(AGENT_CATALOG.length > 30);
+    for (const x of AGENT_CATALOG) assert.ok(['proven', 'experimental', 'unsupported'].includes(agentReadiness(x).evidence));
+  });
+  test('only Codex is ready here; OpenCode web is proven but not routed', () => {
+    assert.deepEqual(AGENT_CATALOG.filter(x => agentReadiness(x).launchHere).map(x => x.id), ['codex-cli']);
+    assert.deepEqual(agentReadiness(item('opencode')), { evidence: 'proven', provenModes: ['web'], launchHere: false, reason: 'verified-unwired' });
+    assert.equal(agentReadiness(item('claude-code')).evidence, 'experimental');
+    assert.equal(agentReadiness(item('gemini-cli')).evidence, 'experimental');
+  });
+  test('real picker route preserves repository and branch, only for Codex', () => {
+    const repo = 'hasstysupport-cpu/agent-hub-lab';
+    const ref = 'resume-2026-12-30';
+    assert.deepEqual(taskRouteFor(item('codex-cli'), repo, ref), { pathname: '/task-config', params: { repo, ref } });
+    for (const x of AGENT_CATALOG.filter(x => x.id !== 'codex-cli')) assert.equal(taskRouteFor(x, repo, ref), null, x.id);
+    assert.equal(taskRouteFor(item('codex-cli'), '', ref), null);
+    assert.equal(taskRouteFor(item('codex-cli'), repo, '  '), null);
+  });
+  test('forged registry alias and retired Codex cannot use the connected route', () => {
+    const codex = item('codex-cli');
+    assert.equal(taskRouteFor({ ...codex, id: 'a-made-up-extension' }, 'repo', 'main'), null);
+    assert.equal(taskRouteFor({ ...codex, status: 'archived' }, 'repo', 'main'), null);
+    assert.equal(taskRouteFor({ ...codex, registryAgentId: 'invented' }, 'repo', 'main'), null);
+  });
+  test('command-line and editor surfaces overlap instead of hiding dual-surface products', () => {
+    const cli = filterTools(AGENT_CATALOG, 'cli', 'all', '').map(x => x.id);
+    const ide = filterTools(AGENT_CATALOG, 'ide', 'all', '').map(x => x.id);
+    assert.ok(cli.includes('cline') && ide.includes('cline'));
+    assert.ok(cli.includes('kilo-code') && ide.includes('kilo-code'));
+    assert.ok(cli.includes('codex-cli'));
+    assert.ok(ide.length > 2);
+    const catalogOnlyIde = filterTools(AGENT_CATALOG, 'ide', 'unsupported', '').filter(x => !x.registryAgentId);
+    assert.ok(catalogOnlyIde.length > 0);
+  });
+  test('search and verification filters work together on real records', () => {
+    assert.deepEqual(filterTools(AGENT_CATALOG, 'all', 'ready', '').map(x => x.id), ['codex-cli']);
+    assert.deepEqual(filterTools(AGENT_CATALOG, 'cli', 'experimental', '  ANTHROPIC   claude  ').map(x => x.id), ['claude-code']);
+    assert.deepEqual(filterTools(AGENT_CATALOG, 'all', 'proven', 'OpenCode').map(x => x.id), ['opencode']);
+    assert.equal(filterTools(AGENT_CATALOG, 'ide', 'ready', '').length, 0);
+    assert.equal(filterTools(AGENT_CATALOG, 'all', 'all', 'no-such-tool-test-987').length, 0);
+  });
+  const { costAccessFor, costLabel } = require(join(out, 'apps/mobile/src/catalog/cost-access.js'));
+  test('free-tier claims require current sources and are not inferred from open source', () => {
+    const free = AGENT_CATALOG.filter(x => costAccessFor(x.id).kind === 'free').map(x => x.id);
+    assert.deepEqual(free, ['codex-cli','antigravity-cli','copilot-cli','opencode','kilo-code','cursor-cli','windsurf']);
+    for(const x of AGENT_CATALOG){const cost=costAccessFor(x.id); if(cost.kind !== 'unknown'){assert.ok(cost.checkedAt);assert.ok(cost.sources.length);assert.ok(cost.sources.every(x=>x.startsWith('https://')));}}
+    assert.equal(costAccessFor('claude-code').kind,'paid');
+    assert.equal(costAccessFor('gemini-cli').kind,'unknown');
+    assert.equal(costAccessFor('qwen-code').kind,'open-source');
+    assert.equal(costAccessFor('cline').kind,'open-source');
+    assert.equal(costAccessFor('zed').kind,'open-source');
+    assert.equal(costAccessFor('aider').kind,'open-source');
+    assert.equal(costAccessFor('unlisted-agent').kind,'unknown');
+    assert.equal(costAccessFor('__proto__').kind,'unknown');
+    assert.equal(costLabel('free',false),'Free tier');
+    assert.equal(costLabel('free',true),'خطة مجانية محدودة');
+  });
+  const { agentGuide } = require(join(out, 'apps/mobile/src/catalog/launch-guide.js'));
+  test('guide is safe for every actual catalogue entry and preserves project context', () => {
+    const repo = 'example/project', ref = 'feature/guide';
+    for (const x of AGENT_CATALOG) {
+      const plan = agentGuide(x, repo, ref);
+      if (x.id === 'codex-cli') {
+        assert.equal(plan.action, 'review-task');
+        assert.deepEqual(plan.route, { pathname: '/task-config', params: {repo, ref} });
+        assert.equal(agentGuide(x, repo, '').action, 'choose-project');
+        assert.equal(agentGuide(x, '', ref).route, null);
+      } else {
+        assert.equal(plan.route, null, x.id);
+        assert.ok(['external-only', 'reference-only'].includes(plan.action), x.id);
+      }
+      if (plan.docs) assert.ok(plan.docs.startsWith('https://'));
+    }
+    assert.equal(agentGuide(item('opencode'), repo, ref).action, 'external-only');
+    assert.equal(agentGuide(item('roo-code'), repo, ref).action, 'reference-only');
+    const forged = {...item('codex-cli'), id: 'unrelated', officialDocumentation: 'file:///secret', officialRepository: undefined, officialWebsite: 'javascript:void(0)'};
+    assert.equal(agentGuide(forged, repo, ref).route, null);
+    assert.equal(agentGuide(forged, repo, ref).docs, undefined);
+  });
+  test('real directory and selector expose guides and guide component only navigates to safe review', () => {
+    const source = p => readFileSync(join(root, p), 'utf8');
+    assert.ok(source('apps/mobile/src/catalog/ToolDirectory.tsx').includes('Install & launch guide'));
+    assert.ok(source('apps/mobile/app/catalog/index.tsx').includes('/catalog/agents/codex-cli'));
+    assert.ok(source('apps/mobile/app/agent-select.tsx').includes('params: { id, repo, ref }'));
+    const view = source('apps/mobile/src/catalog/LaunchGuide.tsx');
+    assert.ok(view.includes('router.push(plan.route)') && view.includes('No verified launch route'));
+    assert.ok(!view.includes('dispatchWorkflow') && !view.includes('createSession'));
+  });
+  console.log(`${count}/${count} tests passed; ${AGENT_CATALOG.length} real catalogue entries.`);
+} finally { rmSync(scratch, { recursive: true, force: true }); }

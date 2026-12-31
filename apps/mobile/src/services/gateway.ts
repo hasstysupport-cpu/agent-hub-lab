@@ -16,6 +16,8 @@ import {
   ControlMessage,
   EventType,
   PROTOCOL_VERSION,
+  HEARTBEAT_MS,
+  REPLAY_BUFFER_BYTES,
 } from '../../../../packages/protocol/src/index';
 
 export type GatewayEvent =
@@ -32,7 +34,7 @@ export type GatewayEvent =
   | { type: 'agent_exited'; code: number }
   | { type: 'session_closed'; reason?: string }
   | { type: 'session_error'; message: string; retryable?: boolean }
-  | { type: 'connection'; state: 'connecting' | 'open' | 'closed' | 'error' };
+  | { type: 'connection'; state: 'connecting' | 'open' | 'closed' | 'error'; message?: string };
 
 export interface SessionCreateResult {
   session_id: string;
@@ -91,15 +93,29 @@ export async function sessionStatus(gatewayUrl: string, sid: string, token: stri
 
 type Listener = (event: GatewayEvent) => void;
 
+type OutputEvent = Extract<GatewayEvent, { type: 'terminal' }>;
+type ConnectionEvent = Extract<GatewayEvent, { type: 'connection' }>;
+
 export class TerminalConnection {
   private ws: WebSocket | null = null;
   private closedByUser = false;
+  private ready = false;
   private lastSeq = 0;
   private reconnectAttempts = 0;
-  private everOpened = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private handshakeTimer: ReturnType<typeof setTimeout> | null = null;
   private heartbeat: ReturnType<typeof setInterval> | null = null;
   private listeners = new Set<Listener>();
+  private connectionState: ConnectionEvent = { type: 'connection', state: 'connecting' };
+  private cachedStatus: GatewayEvent | null = null;
+  private cachedRunner: GatewayEvent | null = null;
+  private cachedAgent: GatewayEvent | null = null;
+  private cachedCode: GatewayEvent | null = null;
+  // Session-scoped in-memory scrollback. New UI screens receive the existing
+  // output without replacing an authenticated socket.
+  private output: Array<{ event: OutputEvent; bytes: number }> = [];
+  private outputBytes = 0;
+  private pendingResize: { cols: number; rows: number } | null = null;
 
   constructor(
     private gatewayUrl: string,
@@ -110,9 +126,18 @@ export class TerminalConnection {
     if (listener) this.listeners.add(listener);
   }
 
-  /** Registers an event listener. Returns an unsubscribe function. */
   subscribe(listener: Listener): () => void {
+    if (this.listeners.has(listener)) return () => this.listeners.delete(listener);
     this.listeners.add(listener);
+    const snapshot: GatewayEvent[] = [this.connectionState];
+    if (this.cachedStatus) snapshot.push(this.cachedStatus);
+    if (this.cachedRunner) snapshot.push(this.cachedRunner);
+    if (this.cachedAgent) snapshot.push(this.cachedAgent);
+    if (this.cachedCode) snapshot.push(this.cachedCode);
+    snapshot.push(...this.output.map((item) => item.event));
+    for (const event of snapshot) {
+      try { listener(event); } catch { /* a view cannot break transport */ }
+    }
     return () => this.listeners.delete(listener);
   }
 
@@ -120,69 +145,128 @@ export class TerminalConnection {
     this.listeners.delete(listener);
   }
 
+  /** Launch, auth, terminal and changes all use one socket per session. */
   connect(): void {
-    this.closedByUser = false;
+    if (this.closedByUser || this.reconnectTimer || this.ws) return;
+    this.reconnectAttempts = 0;
+    this.openSocket();
+  }
+
+  private openSocket(): void {
+    if (this.closedByUser || this.ws) return;
+    this.ready = false;
     this.emit({ type: 'connection', state: 'connecting' });
-    const url = `${this.gatewayUrl.replace(/^http/, 'ws').replace(/\/+$/, '')}/ws/client?sid=${this.sid}`;
-    const ws = new WebSocket(url);
+    const url = `${this.gatewayUrl.replace(/^http/, 'ws').replace(/\/+$/, '')}/ws/client?sid=${encodeURIComponent(this.sid)}`;
+    let ws: WebSocket;
+    try { ws = new WebSocket(url); }
+    catch { this.scheduleReconnect(); return; }
     this.ws = ws;
+    try { ws.binaryType = 'arraybuffer'; } catch { /* older RN fallback below */ }
+    let incoming = Promise.resolve();
+    const current = () => this.ws === ws && !this.closedByUser;
+    // Bound a socket stuck in CONNECTING as well as an unanswered auth.
+    this.handshakeTimer = setTimeout(() => {
+      if (current() && !this.ready) this.retire(ws, true);
+    }, TIMEOUT_MS);
 
     ws.onopen = () => {
-      this.reconnectAttempts = 0;
-      this.everOpened = true;
-      this.emit({ type: 'connection', state: 'open' });
-      // First-message authentication (RN WebSocket cannot set headers).
-      ws.send(JSON.stringify({ v: PROTOCOL_VERSION, t: 'auth', ts: Date.now(), d: { token: this.clientToken } }));
-      // Ask for status + backlog after auth.
-      ws.send(JSON.stringify({ v: PROTOCOL_VERSION, t: 'session.attach', ts: Date.now(), d: { last_seq: this.lastSeq } }));
-      if (!this.heartbeat) {
-        this.heartbeat = setInterval(() => {
-          if (this.ws && this.ws.readyState === 1) {
-            this.ws.send(JSON.stringify({ v: PROTOCOL_VERSION, t: 'ping' }));
-          }
-        }, 20000);
-      }
+      if (!current()) return;
+      // Authentication verifies asynchronously on the gateway. Attach must
+      // wait for session.ready rather than racing the auth gate.
+      try { ws.send(JSON.stringify({ v: PROTOCOL_VERSION, t: 'auth', ts: Date.now(), d: { token: this.clientToken } })); }
+      catch { this.retire(ws, true); return; }
     };
 
     ws.onmessage = (ev: WebSocketMessageEvent) => {
-      const data = ev.data as ArrayBuffer | string;
-      if (typeof data === 'string') {
-        this.handleControl(data);
-      } else if (data instanceof ArrayBuffer || (data as unknown) instanceof Uint8Array) {
-        this.handleBinary(data);
-      } else {
-        const blob = data as unknown as { arrayBuffer?: () => Promise<ArrayBuffer> };
-        if (blob && typeof blob.arrayBuffer === 'function') {
-          blob.arrayBuffer().then((buf) => this.handleBinary(buf)).catch(() => undefined);
+      if (!current()) return;
+      const data = ev.data as unknown;
+      // Preserve wire order across asynchronous Blob decoding.
+      incoming = incoming.then(async () => {
+        if (!current()) return;
+        if (typeof data === 'string') {
+          const msg = parseControl(data);
+          if (msg?.t === 'session.ready' && !this.ready) {
+            this.ready = true;
+            this.reconnectAttempts = 0;
+            if (this.handshakeTimer) clearTimeout(this.handshakeTimer);
+            this.handshakeTimer = null;
+            this.sendControl('session.attach', { last_seq: this.lastSeq });
+            this.flushResize();
+            if (!current()) return;
+            this.startHeartbeat(ws);
+            this.emit({ type: 'connection', state: 'open' });
+          }
+          if (this.ready) this.handleControl(data);
+          return;
         }
-      }
+        if (!this.ready) return;
+        if (data instanceof ArrayBuffer || data instanceof Uint8Array) {
+          this.handleBinary(data);
+          return;
+        }
+        const blob = data as { arrayBuffer?: () => Promise<ArrayBuffer> } | null;
+        if (blob && typeof blob.arrayBuffer === 'function') {
+          const buf = await blob.arrayBuffer();
+          if (current() && this.ready) this.handleBinary(buf);
+        }
+      }).catch(() => { /* malformed frame */ });
     };
 
     ws.onerror = () => {
-      this.emit({ type: 'connection', state: 'error' });
+      // RN can report error without close; invalidate only the owning socket.
+      if (current()) this.retire(ws, true);
     };
-
-    ws.onclose = () => {
-      this.emit({ type: 'connection', state: 'closed' });
-      if (this.heartbeat) {
-        clearInterval(this.heartbeat);
-        this.heartbeat = null;
-      }
-      if (!this.closedByUser) this.scheduleReconnect();
+    ws.onclose = (event) => {
+      if (!current()) return;
+      const code = Number(event?.code ?? 0);
+      // The gateway uses 4000 for replacement by another client. Do not fight
+      // the new client by automatically reconnecting in an endless loop.
+      const message = code === 4000 ? 'This terminal was opened in another client. Return to Sessions to reconnect.'
+        : code === 4001 || code === 1008 ? 'Session authentication expired or was refused. Start a new session.'
+        : undefined;
+      this.retire(ws, ![4000, 4001, 1000, 1008, 1009].includes(code), message);
     };
   }
 
-  private scheduleReconnect() {
-    if (this.closedByUser) return;
+  private startHeartbeat(ws: WebSocket): void {
+    if (this.heartbeat) clearInterval(this.heartbeat);
+    this.heartbeat = setInterval(() => {
+      if (this.ws !== ws || !this.ready || ws.readyState !== 1) return;
+      // Exact JSON string is required by Workers' hibernation auto-response.
+      try { ws.send(JSON.stringify({ v: PROTOCOL_VERSION, t: 'ping' })); }
+      catch { this.retire(ws, true); }
+    }, HEARTBEAT_MS);
+  }
+
+  private clearSocketTimers(): void {
+    if (this.handshakeTimer) clearTimeout(this.handshakeTimer);
+    if (this.heartbeat) clearInterval(this.heartbeat);
+    this.handshakeTimer = null;
+    this.heartbeat = null;
+  }
+
+  private retire(ws: WebSocket, retry: boolean, message?: string): void {
+    if (this.ws !== ws) return;
+    this.ws = null; // invalidate callbacks before close() can fire them
+    this.ready = false;
+    this.clearSocketTimers();
+    try { ws.close(); } catch { /* already closed */ }
+    this.emit({ type: 'connection', state: retry ? 'error' : 'closed', message });
+    if (retry) this.scheduleReconnect();
+  }
+
+  private scheduleReconnect(): void {
+    if (this.closedByUser || this.ws || this.reconnectTimer) return;
     this.reconnectAttempts += 1;
-    // A session that never opened is probably gone (expired/ended/closed):
-    // stop hammering the gateway after a few attempts.
-    if (!this.everOpened && this.reconnectAttempts >= 3) {
-      this.emit({ type: 'connection', state: 'closed' });
+    if (this.reconnectAttempts > 5) {
+      this.emit({ type: 'connection', state: 'closed', message: 'Reconnect could not reach the session. Return to Sessions to try again.' });
       return;
     }
     const delay = Math.min(2000 * this.reconnectAttempts, 15000);
-    this.reconnectTimer = setTimeout(() => this.connect(), delay);
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      this.openSocket();
+    }, delay);
   }
 
   private handleControl(raw: string): void {
@@ -194,6 +278,10 @@ export class TerminalConnection {
       case 'session.status':
       case 'session.created':
         this.emit({ type: 'status', phase: String(d.phase || 'pending'), data: d });
+        if (d.phase === 'closed') {
+          this.emit({ type: 'session_closed', reason: 'session closed' });
+          this.close();
+        }
         break;
       case 'auth.device_code':
         this.emit({ type: 'device_code', url: String(d.url || ''), code: String(d.code || ''), raw: String(d.raw || '') });
@@ -212,6 +300,7 @@ export class TerminalConnection {
         break;
       case 'runner.connected':
         this.emit({ type: 'runner_connected', data: d });
+        this.flushResize();
         break;
       case 'runner.disconnected':
         this.emit({ type: 'runner_disconnected', code: Number(d.code || 0) });
@@ -224,7 +313,7 @@ export class TerminalConnection {
         break;
       case 'session.closed':
         this.emit({ type: 'session_closed', reason: String(d.reason || '') });
-        this.closedByUser = true;
+        this.close();
         break;
       case 'session.error':
       case 'error':
@@ -235,32 +324,49 @@ export class TerminalConnection {
     }
   }
 
-  private handleBinary(buf: ArrayBuffer): void {
-    const b = new Uint8Array(buf);
+  private handleBinary(buf: ArrayBuffer | Uint8Array): void {
+    const b = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
     if (b.length < 5) return;
     const tag = b[0];
     if (tag !== 0x02 && tag !== 0x03) return;
-    const seq = new DataView(b.buffer).getUint32(1) >>> 0;
+    const seq = new DataView(b.buffer, b.byteOffset, b.byteLength).getUint32(1) >>> 0;
+    if (tag === 0x03 && seq <= this.lastSeq) return; // ignore only replay overlap
+    // A restarted bridge may start a new live sequence at 1. Never discard
+    // real live output merely because an earlier bridge sequence was higher.
+    this.lastSeq = seq;
     const text = new TextDecoder().decode(b.subarray(5));
-    if (seq > this.lastSeq) this.lastSeq = seq;
-    this.emit({ type: 'terminal', text, seq });
+    const event: OutputEvent = { type: 'terminal', text, seq };
+    this.output.push({ event, bytes: b.byteLength - 5 });
+    this.outputBytes += b.byteLength - 5;
+    while (this.outputBytes > REPLAY_BUFFER_BYTES && this.output.length > 1) {
+      this.outputBytes -= this.output.shift()!.bytes;
+    }
+    this.emit(event);
   }
 
-  sendInput(text: string): void {
-    if (!this.ws || this.ws.readyState !== 1) return;
-    this.ws.send(encodeTerminalInput(text));
+  sendInput(text: string): boolean {
+    if (!this.ready || !this.ws || this.ws.readyState !== 1) return false;
+    try { this.ws.send(encodeTerminalInput(text)); return true; }
+    catch { if (this.ws) this.retire(this.ws, true); return false; }
   }
 
   sendResize(cols: number, rows: number): void {
-    this.sendControl('terminal.resize', { cols, rows });
+    if (!Number.isInteger(cols) || !Number.isInteger(rows) || cols < 10 || rows < 4 || cols > 500 || rows > 500) return;
+    this.pendingResize = { cols, rows };
+    this.flushResize();
+  }
+
+  private flushResize(): void {
+    if (this.pendingResize) this.sendControl('terminal.resize', this.pendingResize);
   }
 
   /** Generic control message (git.status request, git.push, auth.retry, …). */
-  sendControl(t: EventType, d?: Record<string, unknown>): void {
-    if (!this.ws || this.ws.readyState !== 1) return;
+  sendControl(t: EventType, d?: Record<string, unknown>): boolean {
+    if (!this.ready || !this.ws || this.ws.readyState !== 1) return false;
     const m: ControlMessage = { v: PROTOCOL_VERSION, t, ts: Date.now() };
     if (d !== undefined) m.d = d;
-    this.ws.send(JSON.stringify(m));
+    try { this.ws.send(JSON.stringify(m)); return true; }
+    catch { if (this.ws) this.retire(this.ws, true); return false; }
   }
 
   /** Ask the runner for live workspace status/diff. */
@@ -279,26 +385,52 @@ export class TerminalConnection {
     this.sendControl('auth.retry');
   }
 
-  endSession(): void {
-    this.closedByUser = true;
-    if (!this.ws || this.ws.readyState !== 1) return;
-    this.sendControl('session.end');
+  endSession(): boolean {
+    // Request only: session.closed is the acknowledgement. An offline client
+    // cannot truthfully claim that the remote session has stopped.
+    return this.sendControl('session.end');
   }
 
   close(): void {
     this.closedByUser = true;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
-    if (this.heartbeat) clearInterval(this.heartbeat);
-    if (this.ws) {
-      try { this.ws.close(); } catch { /* already closed */ }
+    this.reconnectTimer = null;
+    this.clearSocketTimers();
+    const ws = this.ws;
+    this.ws = null;
+    this.ready = false;
+    if (ws) {
+      try { ws.close(); } catch { /* already closed */ }
     }
+    this.emit({ type: 'connection', state: 'closed' });
+    this.output = [];
+    this.outputBytes = 0;
+    this.cachedStatus = null;
+    this.cachedRunner = null;
+    this.cachedAgent = null;
+    this.cachedCode = null;
   }
 
   private emit(e: GatewayEvent): void {
+    if (e.type === 'connection') this.connectionState = e;
+    else if (e.type === 'status') {
+      this.cachedStatus = e;
+      if (typeof e.data?.runner_attached === 'boolean') {
+        this.cachedRunner = null; // newest explicit status outranks old runner events
+        if (!e.data.runner_attached) this.cachedAgent = null;
+      } else if (e.phase === 'pending' || e.phase === 'closed') {
+        this.cachedRunner = null;
+        this.cachedAgent = null;
+      }
+    } else if (e.type === 'runner_connected' || e.type === 'runner_disconnected') {
+      this.cachedRunner = e;
+      if (e.type === 'runner_disconnected') this.cachedAgent = null;
+    }
+    else if (e.type === 'agent_started' || e.type === 'agent_exited') this.cachedAgent = e;
+    else if (e.type === 'device_code') this.cachedCode = e;
+    else if (e.type === 'auth_completed' || e.type === 'auth_failed' || e.type === 'session_closed') this.cachedCode = null;
     for (const listener of this.listeners) {
-      try {
-        listener(e);
-      } catch { /* listener error must not kill the socket */ }
+      try { listener(e); } catch { /* listener error must not kill socket */ }
     }
   }
 }

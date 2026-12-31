@@ -1,29 +1,39 @@
 /**
- * Connection manager — one TerminalConnection per session id, shared across the
- * launch / auth / terminal / changes screens so reconnects never duplicate
- * sessions. Every screen registers its own listener and unsubscribes on
- * unmount; the connection itself (and its reconnect loop) is shared.
+ * Connection manager — exactly one live TerminalConnection and one asynchronous
+ * credential read per session. Screens reuse the PTY; navigating is not a new
+ * WebSocket connection or session.
  */
 import { TerminalConnection, GatewayEvent } from './gateway';
 import { getGatewayUrl, getSessionCredential } from './secure-store';
 
 const connections = new Map<string, TerminalConnection>();
+const pending = new Map<string, Promise<TerminalConnection>>();
 
 export function getExistingConnection(sid: string): TerminalConnection | undefined {
   return connections.get(sid);
 }
 
 export async function ensureConnection(sid: string, onEvent?: (e: GatewayEvent) => void): Promise<TerminalConnection> {
-  const existing = connections.get(sid);
-  if (existing) {
-    if (onEvent) existing.subscribe(onEvent);
-    return existing;
+  let conn = connections.get(sid);
+  if (!conn) {
+    let flight = pending.get(sid);
+    if (!flight) {
+      flight = (async () => {
+        const gateway = await getGatewayUrl();
+        const token = await getSessionCredential(sid);
+        if (!token) throw new Error('No session credential found — start a new session.');
+        if (pending.get(sid) !== flight) throw new Error('Session closed while connecting.');
+        const created = new TerminalConnection(gateway, sid, token);
+        connections.set(sid, created);
+        return created;
+      })();
+      pending.set(sid, flight);
+    }
+    try { conn = await flight; }
+    finally { if (pending.get(sid) === flight) pending.delete(sid); }
   }
-  const gateway = await getGatewayUrl();
-  const token = await getSessionCredential(sid);
-  if (!token) throw new Error('No session credential found — start a new session.');
-  const conn = new TerminalConnection(gateway, sid, token, onEvent);
-  connections.set(sid, conn);
+  if (connections.get(sid) !== conn) throw new Error('Session closed while connecting.');
+  if (onEvent) conn.subscribe(onEvent);
   return conn;
 }
 
@@ -32,9 +42,8 @@ export function removeConnectionListener(sid: string, onEvent: (e: GatewayEvent)
 }
 
 export function disposeConnection(sid: string): void {
+  pending.delete(sid);
   const conn = connections.get(sid);
-  if (conn) {
-    conn.close();
-    connections.delete(sid);
-  }
+  connections.delete(sid);
+  conn?.close();
 }

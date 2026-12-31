@@ -39,10 +39,86 @@ export const TERMINAL_APP_JS = `
 
   window.__ahWrite = function (s) { term.write(s); };
   window.__ahClear = function () { term.reset(); };
-  window.__ahGetSelection = function () {
-    var s = '';
-    try { s = term.getSelection(); } catch (e) {}
-    if (s) { post({ type: 'selection', data: s }); }
+  // Explicit touch selection mode. Native xterm pointer/mouse input remains
+  // unchanged when this mode is off (including tmux and app mouse protocols).
+  var wrap = document.getElementById('terminal-wrap');
+  var selecting = false;
+  var anchor = null;
+  var pointerId = null;
+  function block(e) { if (e.cancelable) e.preventDefault(); e.stopImmediatePropagation(); }
+  function cell(x, y) {
+    var screen = el.querySelector('.xterm-screen');
+    if (!screen || !term.cols || !term.rows) return null;
+    var r = screen.getBoundingClientRect();
+    if (!r.width || !r.height) return null;
+    var col = Math.max(0, Math.min(term.cols - 1, Math.floor((x - r.left) / (r.width / term.cols))));
+    var row = Math.max(0, Math.min(term.rows - 1, Math.floor((y - r.top) / (r.height / term.rows))));
+    return (term.buffer.active.viewportY + row) * term.cols + col;
+  }
+  function extend(x, y) {
+    var end = cell(x, y);
+    if (anchor === null || end === null) return;
+    var start = Math.min(anchor, end), last = Math.max(anchor, end);
+    term.select(start % term.cols, Math.floor(start / term.cols), last - start + 1);
+  }
+  function begin(x, y) { anchor = cell(x, y); extend(x, y); }
+  function finish(x, y) { extend(x, y); anchor = null; pointerId = null; }
+  if (window.PointerEvent) {
+    wrap.addEventListener('pointerdown', function (e) {
+      if (!selecting || !e.isPrimary) return;
+      block(e); pointerId = e.pointerId; begin(e.clientX, e.clientY);
+      try { wrap.setPointerCapture(e.pointerId); } catch (err) {}
+    }, true);
+    wrap.addEventListener('pointermove', function (e) {
+      if (!selecting || e.pointerId !== pointerId) return;
+      block(e); extend(e.clientX, e.clientY);
+    }, true);
+    wrap.addEventListener('pointerup', function (e) {
+      if (!selecting || e.pointerId !== pointerId) return;
+      block(e); finish(e.clientX, e.clientY);
+    }, true);
+    wrap.addEventListener('pointercancel', function () { anchor = null; pointerId = null; }, true);
+  } else {
+    wrap.addEventListener('touchstart', function (e) {
+      if (!selecting || !e.touches.length) return;
+      block(e); begin(e.touches[0].clientX, e.touches[0].clientY);
+    }, { capture: true, passive: false });
+    wrap.addEventListener('touchmove', function (e) {
+      if (!selecting || !e.touches.length) return;
+      block(e); extend(e.touches[0].clientX, e.touches[0].clientY);
+    }, { capture: true, passive: false });
+    wrap.addEventListener('touchend', function (e) {
+      if (!selecting || !e.changedTouches.length) return;
+      block(e); finish(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+    }, { capture: true, passive: false });
+    wrap.addEventListener('touchcancel', function () { anchor = null; }, true);
+  }
+  ['mousedown', 'mouseup', 'mousemove', 'click', 'contextmenu'].forEach(function (name) {
+    wrap.addEventListener(name, function (e) { if (selecting) block(e); }, true);
+  });
+  window.__ahSetSelecting = function (enabled) {
+    selecting = !!enabled; anchor = null; pointerId = null;
+    wrap.style.touchAction = selecting ? 'none' : '';
+    if (selecting) term.blur();
+  };
+  window.__ahFocus = function () { term.focus(); };
+  window.__ahGetSelection = function (mode) {
+    var s = '', kind = 'selection';
+    try {
+      if (mode !== 'visible') s = term.getSelection();
+      if (mode === 'visible' || (!s && mode === 'auto')) {
+        kind = 'visible';
+        var buffer = term.buffer.active, lines = [];
+        for (var row = 0; row < term.rows; row++) {
+          var line = buffer.getLine(buffer.viewportY + row);
+          if (line) lines.push(line.translateToString(true));
+        }
+        s = lines.join('\\n').replace(/\\n+$/, '');
+      }
+    } catch (e) {}
+    // Always report a user-requested copy, including empty selection. Never
+    // write to a clipboard merely because a gesture changes the selection.
+    post({ type: 'selection', data: s, kind: kind });
   };
   window.__ahFontSize = function (px) {
     try {
@@ -52,7 +128,12 @@ export const TERMINAL_APP_JS = `
     } catch (e) {}
   };
 
-  function postSize() { post({ type: 'size', cols: term.cols, rows: term.rows }); }
+  var lastCols = 0, lastRows = 0;
+  function postSize() {
+    if (term.cols === lastCols && term.rows === lastRows) return;
+    lastCols = term.cols; lastRows = term.rows;
+    post({ type: 'size', cols: term.cols, rows: term.rows });
+  }
 
   if (window.ResizeObserver) {
     new ResizeObserver(function () { fit.fit(); postSize(); }).observe(document.getElementById('terminal-wrap'));
