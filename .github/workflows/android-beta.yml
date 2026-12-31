@@ -9,6 +9,9 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - 'tsconfig.base.json'
+      - 'tests/**'
+      - 'scripts/**'
+      - '.github/workflows/android-beta.yml'
   workflow_dispatch:
 permissions:
   contents: read

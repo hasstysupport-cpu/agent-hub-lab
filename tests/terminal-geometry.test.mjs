@@ -158,7 +158,7 @@ test('real tmux: attached native PTY, tall/keyboard/rotation tty size, process a
   const env={HOME:root,PATH:'/usr/bin:/bin',TERM:'xterm-256color',SHELL:'/bin/bash',PS1:'$ '};
   const tmux=async args=>(await exec(TMUX,['-S',socket,...args],{env,timeout:4000})).stdout.trim();
   let pty=null;
-  t.after(async()=>{try{await pty?.stop();}catch{} try{await tmux(['kill-server']);}catch{} await fs.rm(root,{recursive:true,force:true})});
+  t.after(async()=>{try{await pty?.stop();}catch{} try{await tmux(['kill-server']);}catch{} /* tmux exits asynchronously and bash can finish history on SIGHUP. Retry only temp-directory cleanup, never a geometry assertion. */ await fs.rm(root,{recursive:true,force:true,maxRetries:8,retryDelay:100})});
   await tmux(['-f','/dev/null','new-session','-d','-s','agenthub','-x','100','-y','30','bash','--noprofile','--norc']);
   const initial=await tmux(['display-message','-p','-t','agenthub:','#{pane_pid}']);
   pty=await createNativeTmuxClient(TMUX,socket,env,100,30);
