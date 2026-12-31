@@ -16,7 +16,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends xvfb xauth x11-utils xdotool python3-xlib python3-pil imagemagick geany dbus-x11 iproute2
+          sudo apt-get install -y --no-install-recommends xvfb xauth x11-utils xdotool python3-xlib python3-pil imagemagick geany dbus-x11 iproute2 libxkbcommon-x11-0
           D="$RUNNER_TEMP/window-qa"
           mkdir -p "$D/artifacts"
           url=https://github.com/anomalyco/opencode/releases/download/v2.7.0
@@ -132,7 +132,7 @@ jobs:
                   except Exception: pass
                   if (R/'app.log').is_file():
                       for line in (R/'app.log').read_text(errors='replace').splitlines()[-40:]:
-                          if re.search(r'error|fail|sandbox|fatal|warning|display|egl|gpu|x11',line,re.I) and not re.search(r'token|authorization|password|secret|api.key',line,re.I): print('OpenCode diagnostic:',line[:240])
+                          if re.search(r'error|fail|sandbox|fatal|warning|display|egl|gpu|x11',line,re.I) and not re.search(r'token|authorization|password|secret|api.key',line,re.I): print('OpenCode diagnostic:',line[:500])
               # Deterministic native coding editor real file entry, no simulated UI.
               a=W/'qa-target.py'; b=W/'qa-other.py'
               a.write_text('# Agent Hub local editor smoke\n'); b.write_text('# unrelated window must remain unchanged\n')
@@ -174,7 +174,7 @@ jobs:
           sudo unshare --net -- bash -c '
             set -e
             ip link set lo up
-            exec runuser -u "$1" -- env -i HOME="$2/home" TMPDIR="$2/runtime" XDG_RUNTIME_DIR="$2/runtime" XDG_CONFIG_HOME="$2/home/config" XDG_DATA_HOME="$2/home/data" PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 USER="$1" LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 OPENCODE_DISABLE_AUTOUPDATE=1 timeout 180s dbus-run-session -- xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" /usr/bin/python3 "$2/test.py" "$2"
+            exec runuser -u "$1" -- env -i HOME="$2/home" TMPDIR="$2/runtime" XDG_RUNTIME_DIR="$2/runtime" XDG_CONFIG_HOME="$2/home/config" XDG_DATA_HOME="$2/home/data" PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 USER="$1" XDG_SESSION_TYPE=x11 LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 OPENCODE_DISABLE_AUTOUPDATE=1 timeout 180s dbus-run-session -- xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" /usr/bin/python3 "$2/test.py" "$2"
           ' shell "$USER" "$D"
       - name: Upload only test project application window images and result
         if: always()
