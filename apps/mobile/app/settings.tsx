@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Image, StyleSheet, Text, View } from 'react-native';
+import { Alert, Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Card, Row, SectionTitle, Badge, Button, TextField } from '../src/components/ui';
+import { LegalLinks } from '../src/components/LegalLinks';
 import { ArabicOutput } from '../src/terminal/ArabicOutput';
 import { arabicLines } from '../src/terminal/arabic';
 import { useI18n } from '../src/i18n';
@@ -54,8 +55,11 @@ export default function Settings() {
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top + spacing.md }]}>
-      <View style={{ paddingHorizontal: spacing.lg }}>
+      <ScrollView contentContainerStyle={{ paddingHorizontal: spacing.lg, paddingBottom: insets.bottom + spacing.xxl }} keyboardShouldPersistTaps="handled">
         <Text style={styles.title}>{t('settings_title')}</Text>
+
+        <SectionTitle>{lang === 'ar' ? 'الشروط والخصوصية' : 'Terms & privacy'}</SectionTitle>
+        <Card><LegalLinks caption={false} /></Card>
 
         <SectionTitle>{t('settings_account')}</SectionTitle>
         <Card style={{ paddingVertical: spacing.xs }}>
@@ -182,7 +186,7 @@ export default function Settings() {
         </Card>
 
         <View style={{ height: spacing.xxl }} />
-      </View>
+      </ScrollView>
     </View>
   );
 }
