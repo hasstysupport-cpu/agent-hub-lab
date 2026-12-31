@@ -32,3 +32,5 @@ try{
  const h=createHash('sha256');for await(const c of createReadStream(target))h.update(c);const found=h.digest('hex');if(found!==spec.sha)throw Error('SHA256 mismatch');
  console.log('OFFICIAL_DOWNLOAD_PASS',id,n,found);
 }finally{await fs.rm(root,{recursive:true,force:true});}
+
+// Run one clean pinned distribution probe per matrix job.
