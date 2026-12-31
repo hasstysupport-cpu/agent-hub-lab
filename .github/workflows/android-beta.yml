@@ -121,24 +121,23 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Test signed release and isolated Android profile on actual emulator
+        timeout-minutes: 15
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 34
           target: default
           arch: x86_64
           profile: Nexus 6
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          cores: 2
+          ram-size: 2048M
+          emulator-boot-timeout: 300
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
           disable-animations: true
-          script: |
-            adb install -r apps/mobile/android/app/build/outputs/apk/release/app-release.apk
-            adb shell pm clear ai.agenthub.app
-            python3 scripts/android_beta_smoke.py
-            python3 scripts/android-internal-display-guard.py
-            bash scripts/terminal-android-smoke.sh
-            adb install -r apps/mobile/android/app/build/outputs/apk/androidTest/release/app-release-androidTest.apk
-            adb shell am instrument -w -r ai.agenthub.app.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/agenthub-profile-instrumentation.txt
-            grep -Eq 'OK \([0-9]+ tests?\)' /tmp/agenthub-profile-instrumentation.txt
-            ! grep -Eq 'FAILURES|INSTRUMENTATION_FAILED' /tmp/agenthub-profile-instrumentation.txt
+          pre-emulator-launch-script: |
+            echo 'ANDROID_QA_PHASE_BEFORE_EMULATOR'
+            df -h /
+            free -m
+          script: bash scripts/android-internal-emulator-run.sh
       - name: Remove disposable local APK and test signing resources
         if: always()
         run: rm -rf apps/mobile/android/app/build/outputs/apk shots
