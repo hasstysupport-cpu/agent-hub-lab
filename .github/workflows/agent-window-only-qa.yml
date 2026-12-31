@@ -43,7 +43,7 @@ jobs:
           R=pathlib.Path(sys.argv[1]); OUT=R/'artifacts'; W=R/'project'
           D=display.Display(); screen=D.screen(); xr=screen.root
           procs=[]
-          result={'test_only':True,'network_namespace':'loopback only','native_opencode_window':False,'native_opencode_keyboard_ui_changed':False,'native_opencode_pointer_ui_changed':False,'editor_window':False,'pointer_keyboard_saved':False,'wrong_window_rejected':False,'focus_mismatch_rejected':False,'outside_coordinates_rejected':False,'occlusion_rejected':False,'untargeted_file_unchanged':False,'full_desktop_captured':False,'no_remote_service':True}
+          result={'test_only':True,'network_namespace':'loopback only','native_opencode_window':False,'native_opencode_keyboard_ui_changed':False,'native_opencode_pointer_ui_changed':False,'opencode_back_button_clicked':False,'opencode_unsent_draft_typed':False,'editor_window':False,'pointer_keyboard_saved':False,'wrong_window_rejected':False,'focus_mismatch_rejected':False,'outside_coordinates_rejected':False,'occlusion_rejected':False,'untargeted_file_unchanged':False,'full_desktop_captured':False,'no_remote_service':True}
           def run(*cmd): return subprocess.check_output(cmd,text=True,stderr=subprocess.STDOUT,timeout=12).strip()
           def spawn(argv):
               log=open(R/'app.log','a'); p=subprocess.Popen(argv,cwd=W,stdout=log,stderr=subprocess.STDOUT,start_new_session=True); log.close(); procs.append(p); return p
@@ -119,9 +119,20 @@ jobs:
                   if key(oc,oc,'ctrl+comma'):
                       time.sleep(1.2); after,_=image(oc,'opencode-native-window-after-key')
                       result['native_opencode_keyboard_ui_changed']=before!=after
-                      if click(oc,oc,.5,.18):
-                          time.sleep(.7); current,_=image(oc,'opencode-native-window-after-click')
-                          result['native_opencode_pointer_ui_changed']=current!=after
+                      # Coordinates are taken from the verified v2.7.0 native 1000x720
+                      # Preferences screenshot of run 52984867452: "Back to app" x95,y108.
+                      assert size==[1000,720] and click(oc,oc,.095,.15)
+                      result['opencode_back_button_clicked']=True
+                      time.sleep(1.2); current,_=image(oc,'opencode-native-window-after-back')
+                      result['native_opencode_pointer_ui_changed']=current!=after
+                      assert result['native_opencode_pointer_ui_changed']
+                      # Observed composer in actual home screenshot at x200,y375.
+                      assert click(oc,oc,.20,375/720)
+                      assert type_text(oc,oc,'WINDOW SCOPED QA DRAFT - NOT SENT')
+                      time.sleep(.7); draft,_=image(oc,'opencode-native-window-unsent-draft')
+                      result['opencode_unsent_draft_typed']=draft!=current
+                      # Never press Enter or click submission.
+                      assert result['opencode_unsent_draft_typed']
                   try: os.killpg(app.pid,signal.SIGTERM)
                   except ProcessLookupError: pass
                   time.sleep(.8)
@@ -158,7 +169,7 @@ jobs:
               result['pointer_keyboard_saved']=True
               result['untargeted_file_unchanged']=b.read_bytes()==original
               assert all(result[k] for k in ('editor_window','pointer_keyboard_saved','wrong_window_rejected','focus_mismatch_rejected','outside_coordinates_rejected','occlusion_rejected','untargeted_file_unchanged'))
-              assert result['native_opencode_window'], 'OpenCode native capture failed; editor evidence separate.'
+              assert all(result[k] for k in ('native_opencode_window','native_opencode_keyboard_ui_changed','native_opencode_pointer_ui_changed','opencode_back_button_clicked','opencode_unsent_draft_typed')), 'Native OpenCode interaction incomplete; editor evidence separate.'
           finally:
               for p in procs:
                   try: os.killpg(p.pid,signal.SIGTERM)
