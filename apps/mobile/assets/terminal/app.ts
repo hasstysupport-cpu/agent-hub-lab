@@ -33,6 +33,7 @@ export const TERMINAL_APP_JS = `
   var fit = new window.FitAddon.FitAddon();
   term.loadAddon(fit);
   term.open(el);
+  if (window.__ahEnhanceBidi) window.__ahEnhanceBidi(term, el);
   fit.fit();
 
   term.onData(function (d) { post({ type: 'input', data: d }); });
