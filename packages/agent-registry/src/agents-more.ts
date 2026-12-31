@@ -2,9 +2,9 @@
  * The wider agent catalogue.
  *
  * Every entry here was added because its vendor's own install and run
- * documentation was read on 2026-12-09 and is linked in `sources`. None of them
- * has been installed or run in Agent Hub, so every one of them is `documented`
- * at best and the app may not offer a launch for it. A product is in this file
+ * documentation was read on 2026-12-09 and is linked in `sources`. The pinned
+ * Amp, Grok Build and Junie Linux adapters have since passed native startup CI;
+ * other entries keep their prior evidence status. A product is in this file
  * because it has a real terminal or server interface and a documented install,
  * not because it exists.
  *
@@ -56,6 +56,8 @@ interface Facts {
   /** Lifecycle this entry has earned. */
   lifecycle: AgentLibraryRecord['lifecycle'];
   lifecycleNote: string;
+  /** Native startup only, not authentication or inference. */
+  pinnedStartup?: { version: string; observation: string };
   /** What was read, and what it said. */
   evidence: string;
   requirements: Partial<Record<OsId, RuntimeRequirement[]>>;
@@ -218,78 +220,65 @@ const FACTS: Facts[] = [
   },
   {
     id: 'cursor',
-    name: 'Cursor CLI',
-    vendor: 'Anysphere',
-    description: 'Cursor agent in the terminal. The binary is `agent`.',
-    website: 'https://cursor.com/docs/cli/overview',
-    repository: 'https://cursor.com/docs/cli/overview',
+    name: 'Grok Build CLI (formerly Cursor)',
+    vendor: 'SpaceXSI / Grok Build',
+    description: 'Unified Grok Build terminal agent. Historical cursor ID and agent alias retained for compatibility.',
+    website: 'https://docs.grok.com/build/whats-new',
+    repository: 'https://docs.grok.com/build/whats-new',
     binary: 'agent',
-    install: {
-      linux: i(['bash', '-c', 'curl https://cursor.com/install -fsS | bash'], 'Installs into ~/.local/bin, which has to be on PATH.'),
-      macos: i(['bash', '-c', 'curl https://cursor.com/install -fsS | bash'], 'Installs into ~/.local/bin.'),
-      windows: i(['powershell', '-NoProfile', '-Command', "irm 'https://cursor.com/install?win32=true' | iex"], 'Native Windows installer; WSL uses the curl path.'),
-    },
-    launch: { linux: l(['agent']), macos: l(['agent']), windows: l(['agent']) },
+    install: { linux: { command: 'node', args: ['agent-runtime.mjs','install','cursor','--experimental'], note: 'Bundled pinned Linux x64 adapter only (trusted bridge directory). No remote shell script.' } },
+    launch: { linux: { command: 'node', args: ['agent-runtime.mjs','launch','cursor','--experimental'] } },
     auth: {
       kind: 'account_login',
-      label: 'Cursor account',
+      label: 'Eligible Grok Build account',
       requiresUserLogin: true,
-      note: 'The CLI signs in to the same Cursor account as the editor.',
+      note: 'Native account selection; legacy Cursor accounts require 18+/majority, Grok consumer 13–17 requires guardian consent. No eligibility or sign-in inferred.',
     },
-    displayModes: ['terminal', 'headless'],
+    displayModes: ['terminal'],
     defaultDisplayMode: 'terminal',
-    limitations: ['Some editor features are documented as unavailable in the CLI.', 'Interactive and print/headless modes are separate; the print mode is meant for scripts and CI.'],
-    lifecycle: 'documented',
-    lifecycleNote: 'Installation, overview and help pages read on 2026-12-09. Nothing installed or run.',
-    evidence: 'cursor.com/docs/cli/installation (curl and PowerShell installers, `agent --version`) and cursor.com/docs/cli/overview (interactive and print modes).',
+    limitations: ['Unified native CLI startup only; no desktop/headless mode or provider authentication proven in Agent Hub.'],
+    lifecycle: 'experimental',
+    lifecycleNote: 'Bundled CI 52927095286: pinned Linux x64 2.0.31, install/check and native startup passed; opt-in only, no auth or inference.',
+    pinnedStartup: { version: '2.0.31', observation: 'Unified Grok Build native signed-out/login interface opened without input.' },
+    evidence: 'Official Grok Build unified CLI announcement, pricing and current account terms; exact pinned runtime native startup CI 52927095286.',
     requirements: { linux: [], macos: [], windows: [] },
-    env: [envKey('CURSOR_API_KEY', 'Documented key path for automation; not verified here.')],
-    interaction: {
-      terminal: true,
-      webUi: false,
-      appServer: false,
-      acp: false,
-      headless: true,
-      note: 'The vendor documents an interactive session and a print/headless mode for scripts and CI.',
-    },
+    env: [envKey('CURSOR_API_KEY', 'Legacy vendor automation key path; not enabled in Agent Hub replay.')],
+    interaction: term('Unified native signed-out/login startup only; provider access and inference untested.'),
     resume: noResume('Resume was not documented in what was read.'),
     healthCommand: ['agent', '--version'],
-    cost: 'Billed to the Cursor account and its plan; the vendor sets the limits.',
-    sources: ['https://cursor.com/docs/cli/installation', 'https://cursor.com/docs/cli/overview'],
+    cost: 'Limited free core usage for eligible accounts; third-party models may be charged separately.',
+    sources: ['https://grok.com/help/account-and-billing/pricing','https://grok.com/news/cursor-is-now-grok-build','https://cursor.com/terms-of-service','https://spacexsi.com/legal/terms-of-service', 'https://cursor.com/docs/cli/installation', 'https://docs.grok.com/build/whats-new'],
   },
   {
     id: 'amp',
     name: 'Amp',
-    vendor: 'Sourcegraph',
+    vendor: 'Amp',
     description: 'Amp agent in the terminal, shipped as a single-file executable.',
     website: 'https://ampcode.com/docs/markdown/cli',
     repository: 'https://ampcode.com/docs/markdown/cli',
     binary: 'amp',
-    install: {
-      linux: i(['bash', '-c', 'curl -fsSL https://ampcode.com/install.sh | bash'], 'The vendor now ships a single-file executable rather than a JS package.'),
-      macos: i(['bash', '-c', 'curl -fsSL https://ampcode.com/install.sh | bash'], 'Homebrew is also documented.'),
-      windows: i(['powershell', '-c', 'irm https://ampcode.com/install.ps1 | iex'], 'Native Windows is documented; WSL is what the vendor recommends.'),
-    },
-    launch: { linux: l(['amp']), macos: l(['amp']), windows: l(['amp']) },
+    install: { linux: { command: 'node', args: ['agent-runtime.mjs','install','amp','--experimental'], note: 'Bundled pinned Linux x64 adapter only (trusted bridge directory). No remote shell script.' } },
+    launch: { linux: { command: 'node', args: ['agent-runtime.mjs','launch','amp','--experimental'] } },
     auth: {
       kind: 'account_login',
       label: 'Amp account',
       requiresUserLogin: true,
-      note: 'The vendor documents signing in from the CLI.',
+      note: 'Native user sign-in only; account and provider eligibility required. No raw API key entry through replay.',
     },
     displayModes: ['terminal'],
     defaultDisplayMode: 'terminal',
-    limitations: ['The npm package is deprecated in favour of the single-file executable; a stale npm install is a real trap.'],
-    lifecycle: 'documented',
-    lifecycleNote: 'CLI getting-started and the npm package change notice read on 2026-12-09. Nothing installed or run.',
+    limitations: ['Pinned binary adapter replaces retired npm installer; native sign-in startup only; no provider access or model verification.'],
+    lifecycle: 'experimental',
+    lifecycleNote: 'Bundled CI 52927095286: pinned Linux x64 0.0.1798689656-g46c18b, install/check and native startup passed; opt-in only, no auth or inference.',
+    pinnedStartup: { version: '0.0.1798689656-g46c18b', observation: 'Native Amp sign-in prompt opened without input.' },
     evidence: 'ampcode.com/docs/markdown/cli (install for macOS/Linux/WSL and Windows) and ampcode.com/news/npm-package-changes (npm path retired).',
     requirements: { linux: [], macos: [], windows: [] },
-    env: [envKey('AMP_API_KEY', 'Documented key path for non-interactive use; not verified here.')],
+    env: [envKey('AMP_API_KEY', 'Documented vendor key path; not enabled through Agent Hub replay.')],
     interaction: term('Interactive terminal agent; it can run the agent locally, in an orb, or on a connected runner.'),
     resume: noResume('Threads are a vendor feature; no resume command was documented in what was read.'),
     healthCommand: ['amp', '--version'],
-    cost: 'Billed to the Amp account.',
-    sources: ['https://ampcode.com/docs/markdown/cli', 'https://ampcode.com/news/npm-package-changes'],
+    cost: 'Hobby has no monthly fee, but model provider access, Amp credits and tools can incur charges.',
+    sources: ['https://ampcode.com/pricing', 'https://ampcode.com/docs/markdown/cli', 'https://ampcode.com/news/npm-package-changes'],
   },
   {
     id: 'droid',
@@ -340,31 +329,28 @@ const FACTS: Facts[] = [
     website: 'https://junie.jetbrains.com/docs/junie-cli.html',
     repository: 'https://github.com/JetBrains/junie',
     binary: 'junie',
-    install: {
-      linux: i(['bash', '-c', 'curl -fsSL https://junie.jetbrains.com/install.sh | bash'], 'The installer is a generated shell script published by JetBrains.'),
-      macos: i(['bash', '-c', 'curl -fsSL https://junie.jetbrains.com/install.sh | bash'], 'Same installer.'),
-      windows: i(['powershell', '-NoProfile', '-Command', "iex (irm 'https://junie.jetbrains.com/install.ps1')"], 'PowerShell installer as documented.'),
-    },
-    launch: { linux: l(['junie']), macos: l(['junie']), windows: l(['junie']) },
+    install: { linux: { command: 'node', args: ['agent-runtime.mjs','install','junie','--experimental'], note: 'Bundled pinned Linux x64 adapter only (trusted bridge directory). No remote shell script.' } },
+    launch: { linux: { command: 'node', args: ['agent-runtime.mjs','launch','junie','--experimental'] } },
     auth: {
       kind: 'account_login',
       label: 'JetBrains account',
       requiresUserLogin: true,
-      note: 'Junie uses a JetBrains account; the vendor also documents a local model option.',
+      note: 'Native privacy and login options; under-18 requires legal capacity or valid guardian consent, provider terms separate. No choice made in QA.',
     },
     displayModes: ['terminal'],
     defaultDisplayMode: 'terminal',
-    limitations: ['Installed through a remote shell script, so the script itself has to be trusted before it is run.'],
-    lifecycle: 'documented',
-    lifecycleNote: 'Quickstart and the installer source read on 2026-12-09. Nothing installed or run.',
+    limitations: ['Pinned official ZIP installed without remote shell; privacy consent is the user choice. Provider authentication and inference untested.'],
+    lifecycle: 'experimental',
+    lifecycleNote: 'Bundled CI 52927095286: pinned Linux x64 26.12.2 (4327.12), install/check and native startup passed; opt-in only, no auth or inference.',
+    pinnedStartup: { version: '26.12.2 (4327.12)', observation: 'Native privacy/anonymous statistics choice opened without input.' },
     evidence: 'junie.jetbrains.com/docs/junie-cli.html (supported OSes, install commands) and the generated install.sh in the JetBrains/junie repository.',
     requirements: { linux: [], macos: [], windows: [] },
     env: [],
     interaction: term('Interactive terminal interface for reviewing, writing and modifying code.'),
     resume: noResume('Resume was not documented in what was read.'),
     healthCommand: ['junie', '--version'],
-    cost: 'Billed to the JetBrains account and its plan.',
-    sources: ['https://junie.jetbrains.com/docs/junie-cli.html', 'https://github.com/JetBrains/junie'],
+    cost: 'Junie Lite free model for eligible accounts; other models use credits, provider plans or paid key usage.',
+    sources: ['https://junie.jetbrains.com/blog/junie-lite/','https://www.jetbrains.com/legal/docs/agreements/jetbrains_account/','https://www.jetbrains.com/legal/docs/terms/jetbrains-ai-platform/', 'https://junie.jetbrains.com/docs/junie-cli.html', 'https://github.com/JetBrains/junie'],
   },
   {
     id: 'amazon-q',
@@ -835,7 +821,7 @@ function osSupportFor(facts: Facts, os: OsId): AgentOsSupport {
   const install = facts.install[os];
   const launch = facts.launch[os];
   if (install && launch) {
-    return { status: 'experimental', note: `Documented, never installed or run in Agent Hub. ${facts.lifecycleNote}` };
+    return { status: 'experimental', note: facts.pinnedStartup ? facts.lifecycleNote : `Documented, never installed or run in Agent Hub. ${facts.lifecycleNote}` };
   }
   return { status: 'coming_soon', note: 'No trusted automated install recorded for this operating system.' };
 }
@@ -869,8 +855,16 @@ function libraryOf(facts: Facts): AgentLibraryRecord {
     macos: facts.healthCommand.length ? [versionHealth(facts.healthCommand[0], facts.sources[0])] : [],
     windows: facts.healthCommand.length ? [versionHealth(facts.healthCommand[0], facts.sources[0])] : [],
   };
-  const testLog: AgentLibraryRecord['testLog'] =
-    facts.lifecycle === 'unsupported' || facts.lifecycle === 'candidate'
+  if (facts.pinnedStartup) {
+    health.linux = [{ name:'installed', command:['node','agent-runtime.mjs','check',facts.id,'--experimental'], judge:'exit-code', passMeaning:'Pinned installed binary answers; no authentication implied.', failMeaning:'Pinned install missing or invalid.', evidence:'observed', sourceUrl:facts.sources[0] }];
+    health.macos = []; health.windows = [];
+  }
+  const testLog: AgentLibraryRecord['testLog'] = facts.pinnedStartup
+    ? [
+        {at:'2026-12-31', kind:'install', result:'passed', environment:'ubuntu-24.04', agentVersion:facts.pinnedStartup.version, evidence:'Bundled CI 52927095286: exact pinned installer and version check passed.'},
+        {at:'2026-12-31', kind:'smoke', result:'passed', environment:'ubuntu-24.04', agentVersion:facts.pinnedStartup.version, evidence:'Bundled CI 52927095286: '+facts.pinnedStartup.observation+' No provider sign-in, consent or inference.'},
+      ]
+    : facts.lifecycle === 'unsupported' || facts.lifecycle === 'candidate'
       ? []
       : [
           {
@@ -885,7 +879,7 @@ function libraryOf(facts: Facts): AgentLibraryRecord {
   return {
     id: facts.id,
     lifecycle: facts.lifecycle,
-    lastVerifiedAt: facts.lifecycle === 'documented' ? '2026-12-09' : null,
+    lastVerifiedAt: facts.pinnedStartup ? '2026-12-31' : facts.lifecycle === 'documented' ? '2026-12-09' : null,
     lifecycleNote: facts.lifecycleNote,
     testLog,
     requirements: { linux: facts.requirements.linux ?? [], macos: facts.requirements.macos ?? [], windows: facts.requirements.windows ?? [] },
@@ -955,4 +949,4 @@ export const MORE_LIBRARY = {
 /** Everything the wider catalogue covers, for the screen and the tests. */
 export const MORE_AGENT_IDS = ALL_FACTS.map((facts) => facts.id) as string[];
 
-export const CATALOGUE_NOTE = `Every entry in this part of the catalogue comes from the vendor's own install and run documentation read on 2026-12-09. None of them has been installed or run in Agent Hub, so none may be offered for a launch yet.`;
+export const CATALOGUE_NOTE = `Every entry in this part of the catalogue comes from the vendor's own install and run documentation read on 2026-12-09. Pinned Amp, Grok Build and Junie have native startup evidence on Linux with explicit experimental opt-in; this is not provider-auth or inference evidence. Other entries retain their documented or unsupported status.`;

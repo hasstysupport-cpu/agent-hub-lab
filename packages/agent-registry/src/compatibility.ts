@@ -21,6 +21,8 @@ export function compatibility(agentId: AgentId, os: OsId): CompatibilityResult {
   const agent = AGENTS[agentId];
   const support = agent.osSupport[os];
   const supported = support.status !== 'coming_soon' && Boolean(agent.install[os]) && Boolean(agent.launch[os]);
+  const install = agent.install[os];
+  const pinnedStartup = install?.command === 'node' && install.args[0] === 'agent-runtime.mjs' && install.args[1] === 'install' && install.args[2] === agentId && install.args[3] === '--experimental';
   return {
     agentId,
     os,
@@ -29,7 +31,7 @@ export function compatibility(agentId: AgentId, os: OsId): CompatibilityResult {
     reason: supported
       ? support.status === 'available'
         ? 'Ready on this operating system.'
-        : 'Installable, but this combination has not been smoke-tested yet.'
+        : pinnedStartup ? 'Pinned Linux native startup tested; experimental opt-in, provider authentication and inference not verified.' : 'Installable, but this combination has not been smoke-tested yet.'
       : 'This agent has no trusted automated install on this operating system yet.',
     note: support.note,
   };

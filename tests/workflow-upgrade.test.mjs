@@ -80,7 +80,7 @@ test('a new file after missing-state review invalidates consent', async()=>{
 test('selected native agent arrives unchanged at workflow dispatch, never silently Codex',async()=>{
   const workflow=readFileSync(new URL('../apps/mobile/src/workflow/agent-hub-codex.workflow.ts',import.meta.url),'utf8');
   const yaml=JSON.parse(workflow.match(/AGENT_HUB_CODEX_WORKFLOW_YAML = (.*);/)[1]);
-  const expected=['codex','claude','gemini','copilot','opencode','pi','cline','kilo','qwen','crush'];
+  const expected=['codex','claude','gemini','copilot','opencode','pi','cline','kilo','qwen','crush','amp','cursor','goose','junie'];
   const choices=yaml.slice(yaml.indexOf('      mode:'),yaml.indexOf('      enable_experimental:'));
   for(const mode of expected) {
     assert.ok(new RegExp('(?:^|\\n)\\s*- '+mode+'(?:\\n|$)').test(choices),'workflow offers '+mode);

@@ -157,6 +157,10 @@ export function createAdapter(id: AgentId): AgentAdapter {
       const spec = record.install[os];
       const args = spec?.verifyArgs ?? ['--version'];
       if (!spec) return null;
+      // Pinned bundled adapters verify via their exact native runtime, never a PATH binary.
+      if (spec.command === 'node' && spec.args[0] === 'agent-runtime.mjs' && spec.args[1] === 'install' && spec.args[2] === id && spec.args[3] === '--experimental') {
+        return { command: 'node', args: ['agent-runtime.mjs','check',id,'--experimental'] };
+      }
       return { command: record.binary, args };
     },
 
@@ -189,7 +193,8 @@ export function createAdapter(id: AgentId): AgentAdapter {
           args: [],
         };
       }
-      const base = { available: true, reason: support === 'verified' ? 'This mode has been exercised.' : 'Documented but not yet exercised in Agent Hub.', mode };
+      const pinnedStartup = mode === 'terminal' && launch.command === 'node' && launch.args[0] === 'agent-runtime.mjs' && launch.args[1] === 'launch' && launch.args[2] === id && launch.args[3] === '--experimental';
+      const base = { available: true, reason: support === 'verified' ? 'This mode has been exercised.' : pinnedStartup ? 'Pinned native startup tested; provider authentication and inference not verified.' : 'Documented but not yet exercised in Agent Hub.', mode };
       switch (mode) {
         case 'terminal':
           return { ...base, command: launch.command, args: [...launch.args, ...(options.alwaysApprove && id === 'openhands' ? ['--always-approve'] : [])] };

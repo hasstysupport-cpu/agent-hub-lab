@@ -42,6 +42,8 @@ jobs:
           node --experimental-transform-types --test tests/workflow-upgrade.test.mjs
           node tests/terminal-mobile-regression.test.mjs
           node tests/mobile-tool-readiness.test.mjs
+          node tests/agent-registry.test.mjs
+          node tests/agent-library.test.mjs
       - name: Prepare official Android SDK
         run: |
           SDK="$RUNNER_TEMP/agenthub-android-sdk"
@@ -82,7 +84,7 @@ jobs:
           test -s artifacts/AgentHub-beta.apk
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs artifacts/AgentHub-beta.apk
           "$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging artifacts/AgentHub-beta.apk > artifacts/badging.txt
-          grep -q "package: name='ai.agenthub.app' versionCode='4' versionName='1.0.4'" artifacts/badging.txt
+          grep -q "package: name='ai.agenthub.app' versionCode='5' versionName='1.0.5'" artifacts/badging.txt
           unzip -tq artifacts/AgentHub-beta.apk
           unzip -Z1 artifacts/AgentHub-beta.apk > /tmp/apk-entries.txt
           grep -q '^lib/arm64-v8a/' /tmp/apk-entries.txt

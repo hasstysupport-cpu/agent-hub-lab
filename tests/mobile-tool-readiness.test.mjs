@@ -23,8 +23,8 @@ try {
   const require = createRequire(import.meta.url);
   const { AGENT_CATALOG } = require(join(out, 'packages/catalog/src/index.js'));
   const { agentReadiness, filterTools, taskRouteFor, launchableAgent } = require(join(out, 'apps/mobile/src/catalog/readiness.js'));
-  const { MOBILE_AGENT_IDS, agentDispatchFields, readSelectedAgent, startupEvidenceFor } = require(join(out, 'apps/mobile/src/catalog/mobile-launch.js'));
-  const expected = MOBILE_AGENT_IDS.map(mode => ({codex:'codex-cli',claude:'claude-code',gemini:'gemini-cli',copilot:'copilot-cli',opencode:'opencode',pi:'pi',cline:'cline',kilo:'kilo-code',qwen:'qwen-code',crush:'crush'})[mode]);
+  const { MOBILE_AGENT_IDS, catalogIdForAgent, agentDispatchFields, readSelectedAgent, startupEvidenceFor } = require(join(out, 'apps/mobile/src/catalog/mobile-launch.js'));
+  const expected = MOBILE_AGENT_IDS.map(catalogIdForAgent);
   const item = (id) => { const x = AGENT_CATALOG.find(x => x.id === id); assert.ok(x, id); return x; };
   let count = 0;
   const test = (label, run) => { run(); count++; console.log('PASS', label); };
@@ -32,7 +32,9 @@ try {
     assert.ok(AGENT_CATALOG.length > 30);
     for (const x of AGENT_CATALOG) assert.ok(['proven', 'experimental', 'unsupported'].includes(agentReadiness(x).evidence));
   });
-  test('exact core native launch modes; only Codex is fully proven', () => {
+  test('exact 14 native routes; only Codex is fully proven', () => {
+    assert.equal(MOBILE_AGENT_IDS.length,14);
+    assert.deepEqual([...MOBILE_AGENT_IDS].sort(), ['codex','claude','gemini','copilot','opencode','pi','cline','kilo','qwen','crush','amp','cursor','goose','junie'].sort());
     assert.deepEqual(AGENT_CATALOG.filter(x => agentReadiness(x).launchHere).map(x => x.id).sort(), [...expected].sort());
     assert.equal(agentReadiness(item('codex-cli')).evidence, 'proven');
     for (const id of expected.slice(1)) {
@@ -84,14 +86,16 @@ try {
     assert.deepEqual(filterTools(AGENT_CATALOG, 'all', 'ready', '').map(x => x.id).sort(), [...expected].sort());
     assert.deepEqual(filterTools(AGENT_CATALOG, 'cli', 'experimental', '  ANTHROPIC   claude  ').map(x => x.id), ['claude-code']);
     assert.deepEqual(filterTools(AGENT_CATALOG, 'all', 'experimental', 'OpenCode').map(x => x.id), ['opencode']);
-    assert.deepEqual(filterTools(AGENT_CATALOG, 'ide', 'ready', '').map(x=>x.id).sort(), ['cline','kilo-code']);
+    assert.deepEqual(filterTools(AGENT_CATALOG, 'ide', 'ready', '').map(x=>x.id).sort(), ['cline','kilo-code','cursor-cli','goose','junie-cli'].sort());
     for(const id of ['cline','kilo-code']) assert.ok(!agentReadiness(item(id)).provenModes.includes('web')); // only terminal path, not IDE extension proof
     assert.equal(filterTools(AGENT_CATALOG, 'all', 'all', 'no-such-tool-test-987').length, 0);
   });
   const { costAccessFor, costLabel } = require(join(out, 'apps/mobile/src/catalog/cost-access.js'));
   test('free-tier claims require current sources and are not inferred from open source', () => {
     const free = AGENT_CATALOG.filter(x => costAccessFor(x.id).kind === 'free').map(x => x.id);
-    assert.deepEqual(free, ['codex-cli','antigravity-cli','copilot-cli','opencode','kilo-code','cursor-cli','windsurf']);
+    assert.deepEqual([...free].sort(), ['codex-cli','antigravity-cli','copilot-cli','opencode','kilo-code','cursor-cli','windsurf','junie-cli'].sort());
+    assert.equal(costAccessFor('amp').kind,'unknown'); assert.equal(costAccessFor('goose').kind,'open-source');
+    assert.match(costAccessFor('cursor-cli').detail,/18\+/); assert.match(costAccessFor('junie-cli').detail,/guardian consent/);
     for(const x of AGENT_CATALOG){const cost=costAccessFor(x.id); if(cost.kind !== 'unknown'){assert.ok(cost.checkedAt);assert.ok(cost.sources.length);assert.ok(cost.sources.every(x=>x.startsWith('https://')));}}
     assert.equal(costAccessFor('claude-code').kind,'paid');
     assert.equal(costAccessFor('gemini-cli').kind,'unknown');

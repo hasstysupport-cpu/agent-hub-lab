@@ -276,21 +276,21 @@ const CORE_AGENTS = {
     repository: 'https://github.com/block/goose',
     binary: 'goose',
     osSupport: {
-      linux: { status: 'coming_soon', note: 'No trusted automated install yet.' },
+      linux: { status: 'experimental', note: 'Pinned Linux x64 archive 1.64.0 installed, checked and native configure opened in CI 52927095286; no provider sign-in or inference.' },
       macos: { status: 'coming_soon', note: 'No trusted automated install yet.' },
       windows: { status: 'coming_soon', note: 'No trusted automated install yet.' },
     },
-    install: {},
-    launch: {},
+    install: { linux: { command: 'node', args: ['agent-runtime.mjs', 'install', 'goose', '--experimental'], note: 'Bundled pinned archive adapter only; run from trusted bridge directory, not arbitrary shell installer.' } },
+    launch: { linux: { command: 'node', args: ['agent-runtime.mjs', 'launch', 'goose', '--experimental'] } },
     auth: {
       kind: 'provider_choice',
-      label: 'Provider login or provider key',
+      label: 'Eligible provider, native configure',
       requiresUserLogin: true,
     },
     displayModes: ['terminal'],
     defaultDisplayMode: 'terminal',
     limitations: [
-      'The official installer is a downloaded shell script; it is not run automatically until its source is reviewed.',
+      'The verified archive adapter opens native configure first. User explicitly chooses telemetry/provider and, after successful configuration, chooses whether to start a session. Raw credential entry through replay is not supported.',
     ],
   },
 

@@ -597,19 +597,19 @@ const CORE_LIBRARY = {
 
   goose: {
     id: 'goose',
-    lifecycle: 'candidate',
-    lastVerifiedAt: null,
+    lifecycle: 'experimental',
+    lastVerifiedAt: '2026-12-31',
     lifecycleNote:
-      'Catalogued only. Its official installer is a downloaded shell script, so there is no trusted automated install yet and the app does not offer it.',
-    testLog: [],
+      'Pinned 1.64.0 archive installed, version checked and native configure reached in bundled CI run 52927095286. Explicit opt-in only; no account/consent/inference proven.',
+    testLog: [ { at: '2026-12-31', kind: 'install', result: 'passed', environment: 'ubuntu-24.04', agentVersion: '1.64.0', evidence: 'CI 52927095286: bundled pinned archive install and check passed.' }, { at: '2026-12-31', kind: 'smoke', result: 'passed', environment: 'ubuntu-24.04', agentVersion: '1.64.0', evidence: 'CI 52927095286: genuine native configure/telemetry prompt, no input or model.' } ],
     requirements: { linux: [], macos: [], windows: [] },
     environmentVariables: baseEnv,
-    interaction: terminalOnly('Interactive terminal agent.'),
+    interaction: terminalOnly('Native configure first; explicit user confirmation required after successful configuration before session. No authentication or inference verified.'),
     resume: noResume('Resume has not been verified for this agent.'),
     stop: ptyStop,
-    health: healthPerOs([]),
+    health: { linux: [{ name: 'installed', command: ['node','agent-runtime.mjs','check','goose','--experimental'], judge: 'exit-code', passMeaning: 'Pinned verified binary answers version check; no authentication implied.', failMeaning: 'Pinned install missing or invalid.', evidence: 'observed', sourceUrl: DOCS.goose }], macos: [], windows: [] },
     redaction: BASE_REDACTION_RULES,
-    cost: { description: 'Free tool; model usage is billed to the provider the user configures.', sourceUrl: DOCS.goose },
+    cost: { description: 'Open-source tool; selected model provider controls eligibility and possible charges. No provider configured.', sourceUrl: 'https://goose-docs.ai/docs/getting-started/providers/' },
     sources: [DOCS.goose],
   },
 

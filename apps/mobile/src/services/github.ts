@@ -222,7 +222,7 @@ export async function listJobsForRun(token: string, repo: string, runId: number)
 export interface DispatchInputs {
   session_id: string;
   gateway_url: string;
-  mode?: 'codex' | 'bash' | 'claude' | 'gemini' | 'copilot' | 'opencode' | 'pi' | 'cline' | 'kilo' | 'qwen' | 'crush';
+  mode?: 'codex' | 'bash' | 'claude' | 'gemini' | 'copilot' | 'opencode' | 'pi' | 'cline' | 'kilo' | 'qwen' | 'crush' | 'amp' | 'cursor' | 'goose' | 'junie';
   enable_experimental?: boolean;
   web_ui?: 'none' | 'opencode';
   cols?: number;
@@ -237,7 +237,7 @@ export async function dispatchWorkflow(
   inputs: DispatchInputs,
 ): Promise<void> {
   const mode = inputs.mode ?? 'codex';
-  if (!['codex', 'bash', 'claude', 'gemini', 'copilot', 'opencode', 'pi', 'cline', 'kilo', 'qwen', 'crush'].includes(mode)) {
+  if (!['codex', 'bash', 'claude', 'gemini', 'copilot', 'opencode', 'pi', 'cline', 'kilo', 'qwen', 'crush', 'amp', 'cursor', 'goose', 'junie'].includes(mode)) {
     throw new Error('Unknown Agent Hub mode.');
   }
   const experimental = mode !== 'codex' && mode !== 'bash';
