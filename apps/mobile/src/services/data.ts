@@ -15,7 +15,7 @@
  */
 import { AgentHubDataClient, DataError } from '../../../../packages/data-client/src/index';
 import { exchangePatForIdentity, IdentityError, isFresh } from './identity';
-import { getGatewayUrl, getIdentity, getPat, getUser, saveIdentity } from './secure-store';
+import { getGatewayUrl, getIdentity, getPat, getUser, saveIdentity, getAccountScope, isAccountCurrent } from './secure-store';
 import type { DisplayMode } from './display-modes';
 
 export const SUPABASE_URL = 'https://bbufyzatmeuhjmkoqrmc.supabase.co';
@@ -28,15 +28,18 @@ export const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_q9Ki9A0G0zLU-I2ooCu2QQ_q
  * that rather than pretending.
  */
 export async function accessToken(fetchImpl: typeof fetch = fetch): Promise<string | null> {
+  const scope = await getAccountScope();
+  if (!scope) return null;
   const cached = await getIdentity();
-  if (cached && isFresh(cached.expiresAt)) return cached.token;
+  if (cached && isAccountCurrent(scope) && isFresh(cached.expiresAt)) return cached.token;
 
   const pat = await getPat();
-  if (!pat) return null;
+  if (!pat || !isAccountCurrent(scope)) return null;
   try {
     const fresh = await exchangePatForIdentity(pat, await getGatewayUrl(), fetchImpl);
-    await saveIdentity(fresh.access_token, fresh.expires_at, fresh.user_id);
-    return fresh.access_token;
+    if (!isAccountCurrent(scope)) return null;
+    await saveIdentity(fresh.access_token, fresh.expires_at, fresh.user_id, scope);
+    return isAccountCurrent(scope) ? fresh.access_token : null;
   } catch {
     return null;
   }

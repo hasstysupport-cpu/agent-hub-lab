@@ -7,20 +7,19 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ArrowLeft, Maximize2, Minimize2, RotateCw, ChevronLeft, ShieldCheck, Monitor } from 'lucide-react-native';
-import RnWebView from 'react-native-webview';
+import { ArrowLeft, Maximize2, Minimize2, RotateCw, ShieldCheck, Monitor } from 'lucide-react-native';
+import {IsolatedPreview,nativePreviewSupported,requestIsolatedPreview} from '../../src/services/isolated-web-preview';
 import { Button, Badge, Card } from '../../src/components/ui';
 import { SessionViewportBar } from '../../src/components/SessionViewportBar';
 import { useI18n } from '../../src/i18n';
 import { colors, radius, spacing, typeScale, theme } from '../../src/theme';
 import { useSessionStore } from '../../src/services/session-store';
 import { getGatewayUrl, getSessionCredential } from '../../src/services/secure-store';
-import { classifyEmbeddedHttp, embeddedDisplayTarget, permitsEmbeddedNavigation, type EmbeddedDisplayTarget } from '../../src/services/embedded-display';
+import { classifyEmbeddedHttp } from '../../src/services/embedded-display';
 
-const WebViewAny = RnWebView as unknown as React.ComponentType<any>;
 type LoadState = 'preparing' | 'loading' | 'live' | 'failed';
-type Failure = 'closed' | 'missing' | 'invalid' | 'authorization' | 'waiting' | 'timeout' | 'http' | 'network';
-type WebSource = { sid: string; target: EmbeddedDisplayTarget; token: string };
+type Failure = 'unsupported' | 'closed' | 'missing' | 'invalid' | 'authorization' | 'waiting' | 'timeout' | 'http' | 'network';
+type WebSource = { sid: string; url:string; token: string; expiresAt:number };
 
 export default function WebUiScreen() {
   const insets = useSafeAreaInsets();
@@ -31,18 +30,15 @@ export default function WebUiScreen() {
   const { getSession } = useSessionStore();
   const record = getSession(sid);
   const closed = record?.phase === 'closed' || record?.phase === 'expired';
-  const webRef = useRef<any>(null);
   const [source, setSource] = useState<WebSource | null>(null);
   const [state, setState] = useState<LoadState>('preparing');
   const [failure, setFailure] = useState<Failure | null>(null);
   const [httpStatus, setHttpStatus] = useState(0);
   const [attempt, setAttempt] = useState(0);
   const [progress, setProgress] = useState(0);
-  const [canBack, setCanBack] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const failedRef = useRef(false);
-  const mainUrlRef = useRef('');
 
   const fail = (reason: Failure, status = 0) => {
     failedRef.current = true;
@@ -53,15 +49,14 @@ export default function WebUiScreen() {
 
   useEffect(() => {
     let active = true;
+    let expiryTimer:ReturnType<typeof setTimeout>|undefined;
     failedRef.current = false;
     setState('preparing');
     setSource(null);
     setFailure(null);
     setHttpStatus(0);
-    setCanBack(false);
     setProgress(0);
     setBlocked(false);
-    mainUrlRef.current = '';
     if (closed) {
       fail('closed');
       return () => { active = false; };
@@ -70,26 +65,27 @@ export default function WebUiScreen() {
       try {
         const [gateway, token] = await Promise.all([getGatewayUrl(), getSessionCredential(sid)]);
         if (!active) return;
-        const target = embeddedDisplayTarget(gateway, sid);
-        // Refuse arbitrary runner-published URLs. Only our own session's
-        // HTTPS gateway document receives this session credential.
-        if (!target) { fail('invalid'); return; }
+        if (!nativePreviewSupported() || !IsolatedPreview) { fail('unsupported'); return; }
         if (!token || !token.trim()) { fail('missing'); return; }
-        mainUrlRef.current = target.url;
-        setSource({ sid, target, token });
+        const result=await requestIsolatedPreview(gateway,sid,token);
+        if(!active)return;
+        if(result.status!=='ready'){fail(result.status==='invalid'?'invalid':result.status);return;}
+        setSource({...result.source,expiresAt:result.expiresAt});
+        expiryTimer=setTimeout(()=>{if(active)fail('authorization')},Math.max(0,result.expiresAt-Date.now()));
         setState('loading');
       } catch {
         if (active) fail('missing');
       }
     })();
-    return () => { active = false; };
+    return () => { active = false;if(expiryTimer)clearTimeout(expiryTimer); };
   }, [sid, attempt, closed]);
 
   const reason = failure === 'closed' ? (ar ? 'الجلسة انتهت أو انتهت صلاحيتها.' : 'This session is closed or expired.')
+    : failure === 'unsupported' ? (ar ? 'إصدار Android WebView لا يدعم عزل بيانات كل جلسة. الطرفية متاحة.' : 'This Android WebView does not support isolated session profiles. Terminal is available.')
     : failure === 'missing' ? (ar ? 'بيانات دخول الجلسة غير موجودة على الجهاز.' : 'The session credential is unavailable on this device.')
     : failure === 'invalid' ? (ar ? 'عنوان البوابة أو رقم الجلسة غير صالح. مطلوب HTTPS للعرض المدمج.' : 'The gateway or session ID is invalid. Embedded display requires HTTPS.')
     : failure === 'authorization' ? (ar ? 'صلاحية الدخول للجلسة انتهت أو الجلسة غير مصرح بها.' : 'Session authorization expired or was denied.')
-    : failure === 'waiting' ? (ar ? 'الـRunner مش متصل أو الوكيل مش مشغّل واجهة ويب دلوقتي.' : 'The runner is disconnected or this agent has no live web interface.')
+    : failure === 'waiting' ? (ar ? 'واجهة OpenCode Web غير متاحة لهذه الجلسة. الاتصال بالطرفية وحده لا يشغّل خادم الويب؛ فعّل Web عند بدء جلسة OpenCode جديدة.' : 'OpenCode Web is unavailable for this session. A connected terminal alone does not start a web server; enable Web on a new OpenCode session.')
     : failure === 'timeout' ? (ar ? 'الـRunner ما ردش في الوقت المحدد.' : 'The runner did not respond in time.')
     : failure === 'http' ? `HTTP ${httpStatus}`
     : (ar ? 'تعذر تحميل العرض المدمج. اتأكد من الاتصال.' : 'The embedded workspace could not be loaded. Check the connection.');
@@ -99,16 +95,9 @@ export default function WebUiScreen() {
     : (ar ? 'جاري الاتصال' : 'Connecting');
 
   // Keep the native source stable across progress, toolbar and viewport updates.
-  const nativeSource = useMemo(() => source?.sid === sid
-    ? { uri: source.target.url, headers: { Authorization: `Bearer ${source.token}` } }
-    : null, [source, sid]);
-
-  const allowed = (url: string) => {
-    const ok = !!source && source.sid === sid && permitsEmbeddedNavigation(source.target, url);
-    if (!ok) setBlocked(true);
-    return ok;
-  };
-
+  const nativeSource = useMemo(() => source?.sid === sid && source.expiresAt>Date.now()
+    ? {url:source.url,token:source.token,sid}
+    : null,[source,sid]);
   const retry = () => {
     setSource(null);
     setState('preparing');
@@ -135,10 +124,6 @@ export default function WebUiScreen() {
         </>
       )}
       <View style={styles.toolbar}>
-        <Pressable accessibilityRole="button" accessibilityLabel={label('رجوع داخل العرض', 'Back within view')} accessibilityState={{ disabled: !canBack }}
-          disabled={!canBack} onPress={() => webRef.current?.goBack()} style={[styles.smallButton, !canBack && { opacity: 0.4 }]}>
-          <ChevronLeft size={20} color={colors.textPrimary} />
-        </Pressable>
         <View style={styles.address}>
           <ShieldCheck size={15} color={colors.accent} />
           <Text numberOfLines={1} style={styles.addressText}>{source ? label('عرض الجلسة الموثّق', 'Authenticated session view') : label('واجهة الويب', 'Web IDE')}</Text>
@@ -157,50 +142,18 @@ export default function WebUiScreen() {
       {blocked && <Text accessibilityLiveRegion="polite" style={styles.warning}>{label('تم منع فتح رابط خارج مساحة الجلسة.', 'Navigation outside this session was blocked.')}</Text>}
       <View style={styles.viewport}>
         {source && nativeSource && !closed && state !== 'failed' ? (
-          <WebViewAny key={`${sid}:${attempt}`} ref={webRef}
-            source={nativeSource}
-            style={{ flex: 1, backgroundColor: colors.bg }}
-            originWhitelist={['*']}
-            onShouldStartLoadWithRequest={(e: { url: string }) => allowed(e.url)}
-            onOpenWindow={() => setBlocked(true)}
-            setSupportMultipleWindows={true}
-            javaScriptCanOpenWindowsAutomatically={false}
-            allowFileAccess={false}
-            allowFileAccessFromFileURLs={false}
-            allowUniversalAccessFromFileURLs={false}
-            mixedContentMode="never"
-            sharedCookiesEnabled={false}
-            thirdPartyCookiesEnabled={false}
-            javaScriptEnabled
-            domStorageEnabled
-            setBuiltInZoomControls={true}
-            setDisplayZoomControls={false}
-            allowsBackForwardNavigationGestures
-            onLoadStart={(e: { nativeEvent?: { url?: string } }) => {
-              const url = e.nativeEvent?.url;
-              if (url && !permitsEmbeddedNavigation(source.target, url)) { setBlocked(true); webRef.current?.stopLoading(); return; }
-              if (url) mainUrlRef.current = url;
-              failedRef.current = false; setState('loading'); setProgress(0);
-            }}
-            onLoadProgress={(e: { nativeEvent: { progress: number } }) => setProgress(e.nativeEvent.progress)}
-            onLoad={(e: { nativeEvent: { url: string } }) => {
-              if (!failedRef.current && permitsEmbeddedNavigation(source.target, e.nativeEvent.url)) setState('live');
-            }}
-            onNavigationStateChange={(e: { url: string; canGoBack: boolean }) => {
-              if (e.url === 'about:blank') return; // internal WebView startup, not an allowed navigation
-              if (permitsEmbeddedNavigation(source.target, e.url)) setCanBack(e.canGoBack);
-              else { setBlocked(true); webRef.current?.stopLoading(); }
-            }}
-            onHttpError={(e: { nativeEvent?: { statusCode?: number; url?: string } }) => {
-              const status = e.nativeEvent?.statusCode || 0;
-              const classification = classifyEmbeddedHttp(status);
-              const errorUrl = e.nativeEvent?.url;
-              // Subresource failure should not claim the main document failed.
-              if (classification && (!errorUrl || (errorUrl === mainUrlRef.current || errorUrl === source.target.url))) fail(classification, status);
-              else if (classification && errorUrl && !permitsEmbeddedNavigation(source.target, errorUrl)) setBlocked(true);
-            }}
-            onError={() => fail('network')}
-          />
+          IsolatedPreview ? <IsolatedPreview key={`${sid}:${attempt}`} source={nativeSource}
+            style={{flex:1,backgroundColor:colors.bg}}
+            onPreviewState={e=>{
+              const v=e.nativeEvent;
+              if(v.state==='blocked'){setBlocked(true);return;}
+              if(v.state==='unsupported'){fail('unsupported');return;}
+              if(v.state==='denied'){fail('authorization');return;}
+              if(v.state==='networkError'){fail('network');return;}
+              if(v.state==='httpError'){fail(classifyEmbeddedHttp(v.status)||'http',v.status);return;}
+              if(v.state==='loading'&&!failedRef.current){setState('loading');setProgress(v.progress/100);}
+              if(v.state==='loaded'&&!failedRef.current)setState('live');
+            }}/> : null
         ) : null}
         {state === 'preparing' || state === 'loading' ? (
           <View style={[styles.progress, state === 'loading' && { width: `${Math.max(4, Math.round(progress * 100))}%` }]}>
@@ -246,4 +199,5 @@ const styles = StyleSheet.create({
   emptyTitle: { color: colors.textPrimary, fontFamily: theme.fonts.interfaceSemiBold, fontSize: typeScale.h3, textAlign: 'center' },
   reason: { color: colors.textSecondary, fontFamily: theme.fonts.interface, fontSize: typeScale.body, lineHeight: 21, marginTop: spacing.sm, textAlign: 'center' },
 });
+
 

@@ -93,7 +93,7 @@ try {
   const { costAccessFor, costLabel } = require(join(out, 'apps/mobile/src/catalog/cost-access.js'));
   test('free-tier claims require current sources and are not inferred from open source', () => {
     const free = AGENT_CATALOG.filter(x => costAccessFor(x.id).kind === 'free').map(x => x.id);
-    assert.deepEqual([...free].sort(), ['codex-cli','antigravity-cli','copilot-cli','opencode','kilo-code','cursor-cli','windsurf','junie-cli'].sort());
+    assert.deepEqual([...free].sort(), ['codex-cli','antigravity-cli','copilot-cli','opencode','kilo-code','cursor-cli','windsurf','junie-cli','coderabbit'].sort());
     assert.equal(costAccessFor('amp').kind,'unknown'); assert.equal(costAccessFor('goose').kind,'open-source');
     assert.match(costAccessFor('cursor-cli').detail,/18\+/); assert.match(costAccessFor('junie-cli').detail,/guardian consent/);
     for(const x of AGENT_CATALOG){const cost=costAccessFor(x.id); if(cost.kind !== 'unknown'){assert.ok(cost.checkedAt);assert.ok(cost.sources.length);assert.ok(cost.sources.every(x=>x.startsWith('https://')));}}
@@ -130,6 +130,18 @@ try {
     assert.equal(agentGuide(forged, repo, ref).route, null);
     assert.equal(agentGuide(forged, repo, ref).docs, undefined);
   });
+  test('review and legacy services never masquerade as native coding launch routes', () => {
+    for (const id of ['aider','open-interpreter','swe-agent','cody-cli','coderabbit','qodo','greptile']) {
+      assert.equal(agentReadiness(item(id)).launchHere,false,id);
+      assert.equal(agentGuide(item(id),'example/repo','main').route,null,id);
+    }
+    assert.equal(agentGuide(item('cody-cli')).action,'reference-only');
+    assert.match(item('cody-cli').limitations.join(' '),/January 31, 2027/);
+    assert.match(item('qodo').limitations.join(' '),/age 18/);
+    for (const id of ['coderabbit','greptile']) assert.ok(item(id).surfaces.includes('cli'));
+    assert.match(item('opencode').limitations.join(' '),/free-quota error/);
+    assert.match(costAccessFor('opencode').detail,/not an app installation issue/);
+  });
   test('external workspaces are explicit fixed vendor links, never embedded or dispatched', () => {
     assert.deepEqual(AGENT_CATALOG.filter(x=>officialWorkspaceFor(x)).map(x=>x.id).sort(),['bolt-new','devin','lovable','replit','v0']);
     for(const x of AGENT_CATALOG.filter(x=>officialWorkspaceFor(x))) {
@@ -144,10 +156,10 @@ try {
   test('real directory and selector expose guides and guide component only navigates to safe review', () => {
     const source = p => readFileSync(join(root, p), 'utf8');
     assert.ok(source('apps/mobile/src/catalog/ToolDirectory.tsx').includes('Install & launch guide'));
-    assert.ok(source('apps/mobile/app/catalog/index.tsx').includes('/catalog/agents/codex-cli'));
+    assert.ok(source('apps/mobile/app/catalog/index.tsx').includes('catalogSetupRoute(item)'));
     assert.ok(source('apps/mobile/app/agent-select.tsx').includes('params: { id, repo, ref }'));
     const view = source('apps/mobile/src/catalog/LaunchGuide.tsx');
-    assert.ok(view.includes('router.push(plan.route)') && view.includes('No verified launch route'));
+    assert.ok(view.includes('router.push(route)') && view.includes('No verified launch route'));
     assert.ok(!view.includes('dispatchWorkflow') && !view.includes('createSession'));
     assert.ok(source('apps/mobile/app/task-config.tsx').includes('agentDispatchFields(selectedMode, experimentalConsent)'));
     assert.ok(source('apps/mobile/app/task-config.tsx').includes('agentId: fields.mode'));

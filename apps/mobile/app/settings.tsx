@@ -44,8 +44,9 @@ export default function Settings() {
         text: t('settings_disconnect'),
         style: 'destructive',
         onPress: async () => {
-          await clearPat();
-          router.replace('/welcome');
+          try { await clearPat(); }
+          catch { Alert.alert(t('app_name'), lang === 'ar' ? 'تم قفل الجلسات محليًا، لكن تعذّر مسح بيانات الدخول من تخزين الجهاز. حاول تسجيل الخروج مرة أخرى.' : 'Local sessions are locked, but the device could not clear sign-in storage. Try signing out again.'); }
+          finally { router.replace('/welcome'); }
         },
       },
     ]);

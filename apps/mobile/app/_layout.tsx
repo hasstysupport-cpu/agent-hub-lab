@@ -95,8 +95,10 @@ function RootNavigator() {
     const p = (pathname || '').toLowerCase();
     const rootish =
       !pathname || pathname === '/' || p === 'agenthub://' || p === 'agenthub:///' || p === '/index';
-    if (!rootish) return;
-    router.replace(authed ? '/home' : '/welcome');
+    if (rootish) { router.replace(authed ? '/home' : '/welcome'); return; }
+    // Locked local account cannot revisit a previous session through a saved
+    // navigation stack or deep link. Login/welcome remain available.
+    if (!authed && !['/welcome','/login'].includes(p)) router.replace('/welcome');
   }, [ready, authed, pathname, router]);
 
   return (

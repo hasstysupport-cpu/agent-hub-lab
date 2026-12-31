@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -6,6 +6,8 @@ import { Badge, Button, Card, Row, SectionTitle } from '../../src/components/ui'
 import { useI18n } from '../../src/i18n';
 import { colors, spacing, typeScale, theme } from '../../src/theme';
 import { getRepo, listBranches, listWorkflows, AGENT_HUB_WORKFLOW_FILE, type Repo } from '../../src/services/github';
+import { explicitLaunchAgent, catalogSetupRoute, selectionParams, loginForLaunch } from '../../src/catalog/launch-intent';
+import { launchableAgent } from '../../src/catalog/readiness';
 import { getPat } from '../../src/services/secure-store';
 import { relativeTime } from '../../src/components/ui';
 
@@ -13,9 +15,11 @@ export default function RepoDetails() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ repo?: string; agentId?: string }>();
-  const repoName = decodeURIComponent(params.repo || '');
-  const { t } = useI18n();
-  const [pat, setPatValue] = useState<string>('');
+  const repoName = (()=>{try{return typeof params.repo==='string'?decodeURIComponent(params.repo):''}catch{return ''}})();
+  const agentId=explicitLaunchAgent(params.agentId);
+  const preferred=agentId?launchableAgent(agentId):null;
+  const { t,isRTL } = useI18n();
+  const requestTag=useRef(0);
 
   const [repo, setRepo] = useState<Repo | null>(null);
   const [branches, setBranches] = useState<string[]>([]);
@@ -28,42 +32,47 @@ export default function RepoDetails() {
 
   const load = useCallback(
     async (silent = false) => {
+      const tag=++requestTag.current;
       if (!silent) setLoading(true);
+      if(!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repoName)){setError('Invalid repository');setLoading(false);setRefreshing(false);return;}
       try {
-        const token = pat || (await getPat());
+        const token = await getPat();
+        if(tag!==requestTag.current)return;
         if (!token) {
           setError('GitHub token missing');
           return;
         }
         const r = await getRepo(token, repoName);
+        if(tag!==requestTag.current)return;
         setRepo(r);
         setSelectedBranch((prev) => prev || r.default_branch);
         const b = await listBranches(token, repoName, { page: 1 });
+        if(tag!==requestTag.current)return;
         setBranches(b.items.map((x) => x.name));
         try {
           const wf = await listWorkflows(token, repoName);
-          setWorkflowInstalled(wf.some((w) => w.path.endsWith(AGENT_HUB_WORKFLOW_FILE)));
+          if(tag===requestTag.current)setWorkflowInstalled(wf.some((w) => w.path.endsWith(AGENT_HUB_WORKFLOW_FILE)));
         } catch {
-          setWorkflowInstalled(false);
+          if(tag===requestTag.current)setWorkflowInstalled(null);
         }
-        setError('');
+        if(tag===requestTag.current)setError('');
       } catch (e) {
-        setError(e instanceof Error ? e.message : 'Failed to load repository');
+        if(tag===requestTag.current)setError(e instanceof Error ? e.message : 'Failed to load repository');
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if(tag===requestTag.current){setLoading(false);setRefreshing(false);}
       }
     },
-    [repoName, pat],
+    [repoName],
   );
 
-  useEffect(() => {
-    getPat().then((v) => {
-      if (v) setPatValue(v);
-      load();
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [repoName]);
+  useEffect(()=>{
+    setRepo(null);setBranches([]);setSelectedBranch('');setBranchQuery('');setWorkflowInstalled(null);setError('');
+    void load();
+    return ()=>{requestTag.current++};
+  },[repoName,load]);
+
+  const currentRepo=repo?.full_name?.toLowerCase()===repoName.toLowerCase()?repo:null;
+  const selectedRoute=preferred&&currentRepo&&!loading?catalogSetupRoute(preferred,repoName,selectedBranch):null;
 
   const visibleBranches = branchQuery
     ? branches.filter((b) => b.toLowerCase().includes(branchQuery.toLowerCase()))
@@ -88,35 +97,36 @@ export default function RepoDetails() {
 
       {loading ? <ActivityIndicator color={colors.brand} style={{ marginVertical: spacing.lg }} /> : null}
       {error ? <Text style={styles.error}>{error}</Text> : null}
+      {error==='GitHub token missing'?<Button title={t('welcome_connect')} onPress={()=>router.push(loginForLaunch(agentId))}/>:null}
 
-      {repo ? (
+      {currentRepo ? (
         <>
           <Card>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <Badge tone={repo.private ? 'warning' : 'brand'} text={repo.private ? t('projects_private') : t('projects_public')} />
-              {repo.language ? <Text style={styles.muted}>{repo.language}</Text> : null}
+              <Badge tone={currentRepo.private ? 'warning' : 'brand'} text={currentRepo.private ? t('projects_private') : t('projects_public')} />
+              {currentRepo.language ? <Text style={styles.muted}>{currentRepo.language}</Text> : null}
             </View>
             <View style={{ marginTop: spacing.md, gap: 6 }}>
               <View style={styles.factRow}>
                 <Text style={styles.factLabel}>{t('repo_default_branch')}</Text>
-                <Text style={styles.mono}>{repo.default_branch}</Text>
+                <Text style={styles.mono}>{currentRepo.default_branch}</Text>
               </View>
               <View style={styles.factRow}>
                 <Text style={styles.factLabel}>{t('repo_updated')}</Text>
-                <Text style={styles.muted}>{relativeTime(repo.updated_at)}</Text>
+                <Text style={styles.muted}>{relativeTime(currentRepo.updated_at)}</Text>
               </View>
             </View>
           </Card>
 
-          <SectionTitle>{t('repo_workflows_found')}</SectionTitle>
+          <SectionTitle>{isRTL?'ملف تشغيل المستودع':'Repository runner workflow'}</SectionTitle>
           <Card>
             {workflowInstalled === null ? (
-              <ActivityIndicator color={colors.brand} />
+              <Text style={styles.muted}>{isRTL?'سيتم التحقق من الفرع عند المراجعة.':'Selected branch is checked during review.'}</Text>
             ) : (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
                 <Badge tone={workflowInstalled ? 'success' : 'warning'} text={workflowInstalled ? '✓' : '!'} />
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.muted}>{workflowInstalled ? t('repo_workflows_found') : t('repo_workflows_missing')}</Text>
+                  <Text style={styles.muted}>{workflowInstalled ? (isRTL?'ملف تشغيل مسجل في المستودع؛ تحقق من الفرع عند المراجعة.':'Workflow listed in this repository; branch is checked during review.') : t('repo_workflows_missing')}</Text>
                   {!workflowInstalled ? (
                     <Text style={{ color: colors.textSecondary, fontFamily: theme.fonts.interface, fontSize: typeScale.micro, marginTop: 4, lineHeight: 14 }}>
                       {t('repo_install_hint')}
@@ -150,16 +160,12 @@ export default function RepoDetails() {
           </Card>
 
           <Button
-            title={t('repo_continue')}
-            disabled={!selectedBranch}
-            onPress={() =>
-              router.push({
-                pathname: '/agent-select',
-                params: { repo: repoName, ref: selectedBranch, ...(typeof params.agentId === 'string' ? { agentId: params.agentId } : {}) },
-              })
-            }
-            style={{ marginTop: spacing.xl }}
+            title={preferred ? (isRTL ? `راجع إعداد ${preferred.name}` : `Review ${preferred.name} setup`) : t('repo_continue')}
+            disabled={!selectedBranch || loading}
+            onPress={()=>{if(selectedRoute?.pathname==='/task-config')router.push(selectedRoute);else router.push({pathname:'/agent-select',params:{repo:repoName,ref:selectedBranch,...selectionParams(agentId)}})}}
+            style={{marginTop:spacing.xl}}
           />
+          {preferred?<Button title={isRTL?'اختار وكيل تاني':'Choose another agent'} variant="secondary" disabled={!selectedBranch||loading} onPress={()=>router.push({pathname:'/agent-select',params:{repo:repoName,ref:selectedBranch}})} style={{marginTop:spacing.sm}}/>:null}
 
           <Button
             title={t('files_title')}
@@ -182,7 +188,7 @@ export default function RepoDetails() {
           <Button
             title={t('repo_open_github')}
             variant="ghost"
-            onPress={() => Linking.openURL(repo.html_url).catch(() => undefined)}
+            onPress={() => Linking.openURL(currentRepo.html_url).catch(() => undefined)}
             style={{ marginTop: spacing.sm, backgroundColor: colors.surfaceElevated }}
           />
         </>

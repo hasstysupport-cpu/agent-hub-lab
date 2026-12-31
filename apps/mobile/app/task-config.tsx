@@ -8,13 +8,16 @@ import { useI18n } from '../src/i18n';
 import { colors, spacing, typeScale, theme } from '../src/theme';
 import { createSession, GatewayError } from '../src/services/gateway';
 import { dispatchWorkflow, AGENT_HUB_WORKFLOW_FILE, AGENT_HUB_WORKFLOW_PATH, inspectAgentHubWorkflow, applyReviewedAgentHubWorkflow, type AgentHubWorkflowState } from '../src/services/github';
-import { getPat, getGatewayUrl, saveSessionCredential } from '../src/services/secure-store';
-import { useSessionStore } from '../src/services/session-store';
+import { getPat, getGatewayUrl, saveSessionCredential, getAccountScope, isAccountCurrent } from '../src/services/secure-store';
+import { useSessionStore, type SessionRecord } from '../src/services/session-store';
+import { launchDispatchOnce } from '../src/services/launch-session-core';
 import { workspaceCheckpoints } from '../src/services/workspace-checkpoint';
 import { launchableAgent, agentReadiness } from '../src/catalog/readiness';
 import { agentDispatchFields, readSelectedAgent, startupEvidenceFor } from '../src/catalog/mobile-launch';
+import { loginForLaunch } from '../src/catalog/launch-intent';
 import { CostBadge } from '../src/catalog/ToolDirectory';
 import { costAccessFor } from '../src/catalog/cost-access';
+import {nativePreviewSupported,isolatedGatewayEnabled} from '../src/services/isolated-web-preview';
 import { buildReviewedResumePrompt } from '../src/services/workspace-checkpoint-core';
 
 export default function TaskConfig() {
@@ -32,11 +35,15 @@ export default function TaskConfig() {
   const experimental = !!selectedMode && selectedMode !== 'codex';
   const validSelection = !!selectedMode && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) && !!ref.trim();
   const { t, isRTL } = useI18n();
-  const { upsertSession, getSession } = useSessionStore();
+  const { persistLaunchRecord, getSession } = useSessionStore();
   const [task, setTask] = useState('');
   const [consentFor, setConsentFor] = useState('');
+  const [webConsent,setWebConsent]=useState('');
+  const [webAvailable,setWebAvailable]=useState(false);
   const consentKey = JSON.stringify([selectedMode, repo, ref]);
   const experimentalConsent = consentFor === consentKey;
+  const requestWeb = selectedMode==='opencode' && webAvailable && webConsent===consentKey;
+  useEffect(()=>{let active=true;setWebAvailable(false);if(selectedMode==='opencode'&&nativePreviewSupported())void getGatewayUrl().then(isolatedGatewayEnabled).then(ok=>{if(active)setWebAvailable(ok)}).catch(()=>{});return()=>{active=false}},[selectedMode,repo,ref]);
   const [resumeReady, setResumeReady] = useState(!resumeSessionId);
   const sourceSession = resumeSessionId ? getSession(resumeSessionId) : undefined;
   async function verifySource() {
@@ -47,10 +54,12 @@ export default function TaskConfig() {
     return ctx;
   }
   const [busy, setBusy] = useState(false);
+  const launching = React.useRef(false);
   const [error, setError] = useState('');
   const [workflow, setWorkflow] = useState<AgentHubWorkflowState | null>(null);
   const [workflowChecking, setWorkflowChecking] = useState(true);
   const [workflowError, setWorkflowError] = useState('');
+  const [needsGitHub,setNeedsGitHub]=useState(false);
   const repoRef = React.useRef({ repo, ref, selectedMode });
   repoRef.current = { repo, ref, selectedMode };
   const sameTarget = (targetRepo: string, targetRef: string) => repoRef.current.repo === targetRepo && repoRef.current.ref === targetRef;
@@ -60,10 +69,10 @@ export default function TaskConfig() {
     setWorkflow(null);
     if (!validSelection) { setWorkflowChecking(false); return; }
     setWorkflowChecking(true);
-    setWorkflowError('');
+    setWorkflowError('');setNeedsGitHub(false);
     try {
       const pat = await getPat();
-      if (!pat) throw new Error(isRTL ? 'سجّل الدخول على GitHub أولًا.' : 'Sign in to GitHub first.');
+      if (!pat) {if(sameTarget(targetRepo,targetRef))setNeedsGitHub(true);throw new Error(isRTL ? 'سجّل الدخول على GitHub أولًا.' : 'Sign in to GitHub first.');}
       const state = await inspectAgentHubWorkflow(pat, targetRepo, targetRef);
       if (sameTarget(targetRepo, targetRef)) setWorkflow(state);
     } catch (e) {
@@ -118,21 +127,29 @@ export default function TaskConfig() {
 
   const launch = async () => {
     const fields = agentDispatchFields(selectedMode, experimentalConsent);
-    if (!validSelection || !fields || busy) {
+    if (!validSelection || !fields || busy || launching.current) {
       setError(isRTL ? 'اختيار الوكيل أو المشروع غير صالح، أو يلزم تأكيد التشغيل التجريبي.' : 'Choose a supported agent and project, and confirm experimental launch if required.');
       return;
     }
+    launching.current = true;
     setBusy(true);
     setError('');
+    let created = false;
+    let dispatchMayHaveBeenSent = false;
     try {
+      const scope = await getAccountScope();
+      if (!scope) { router.replace(loginForLaunch(selectedMode)); return; }
+      if (!isAccountCurrent(scope)) return;
       const pat = await getPat();
+      if (!isAccountCurrent(scope)) return;
       if (!pat) {
-        router.replace('/login');
+        router.replace(loginForLaunch(selectedMode));
         return;
       }
       // Re-check before creating a session. Do not silently replace a workflow.
       const preflight = await inspectAgentHubWorkflow(pat, repo, ref);
-      if (!sameTarget(repo, ref) || repoRef.current.selectedMode !== fields.mode) return;
+      const canContinue = () => isAccountCurrent(scope) && sameTarget(repo, ref) && repoRef.current.selectedMode === fields.mode;
+      if (!canContinue()) return;
       setWorkflow(preflight);
       if (preflight.status !== 'current') {
         setError(isRTL ? 'ثبّت أو حدّث ملف التشغيل أولًا.' : 'Install or upgrade the runner workflow before launching.');
@@ -141,33 +158,43 @@ export default function TaskConfig() {
       // The branch may have changed while the user reviewed the prompt.
       if (resumeSessionId) await verifySource();
       const gateway = await getGatewayUrl();
-      if (!sameTarget(repo, ref) || repoRef.current.selectedMode !== fields.mode) return;
+      if (!canContinue()) return;
 
-      // 1. Create the session at the gateway (PAT verified server-side).
+      // Gateway identity first; no Actions request until the non-secret
+      // recovery record is durably written in the captured account's store.
       const session = await createSession(gateway, pat, repo, ref);
-      await saveSessionCredential(session.session_id, session.client_token);
-      if (!sameTarget(repo, ref) || repoRef.current.selectedMode !== fields.mode) return;
-
-      // 2. Dispatch the Agent Hub runner workflow on the selected repo+ref.
-      await dispatchWorkflow(pat, repo, AGENT_HUB_WORKFLOW_FILE, ref, {
-        session_id: session.session_id,
-        gateway_url: gateway,
-        ...fields,
-      });
-
-      // 3. Record it and move to the launch monitor.
-      await upsertSession({
-        sid: session.session_id,
-        repo,
-        ref,
-        agentId: fields.mode,
-        createdAt: Date.now(),
-        phase: 'pending',
-        // Resumed notes are prepared for explicit paste into the real terminal.
-        // Do not auto-inject them into a provider login prompt or replay them.
+      created = true;
+      if (!isAccountCurrent(scope)) return; // never bind old SID to new account
+      const record: SessionRecord = {
+        sid: session.session_id, repo, ref, agentId: fields.mode,
+        createdAt: Date.now(), phase: 'pending',
+        ...(requestWeb ? {displayMode:'web' as const} : {}),
         initialTask: resumeSessionId ? undefined : task.trim() || undefined,
+      };
+      const result = await launchDispatchOnce({
+        persist: dispatchState => {
+          if (!isAccountCurrent(scope)) throw new Error('Account changed.');
+          return persistLaunchRecord({ ...record, dispatchState });
+        },
+        saveCredential: () => saveSessionCredential(session.session_id, session.client_token, scope),
+        canContinue,
+        dispatch: () => {
+          dispatchMayHaveBeenSent = true;
+          return dispatchWorkflow(pat, repo, AGENT_HUB_WORKFLOW_FILE, ref, {
+            session_id: session.session_id,
+            gateway_url: gateway,
+            ...fields,
+            ...(requestWeb ? {web_ui:'opencode'} : {}),
+          });
+        },
       });
-      router.replace({ pathname: `/launch/${session.session_id}` });
+      // A timed-out dispatch may have been accepted. Reopen the same SID's
+      // monitor rather than auto-dispatch a duplicate Actions run.
+      if (canContinue() && result.state !== 'not_dispatched') {
+        router.replace({ pathname: `/launch/${session.session_id}` });
+      } else if (isAccountCurrent(scope) && result.state === 'not_dispatched') {
+        setError(isRTL ? 'لم يتم إرسال طلب التشغيل؛ افتح الجلسات لمراجعة السجل.' : 'Dispatch was not sent; review the saved session in Sessions.');
+      }
     } catch (e) {
       const msg =
         e instanceof GatewayError
@@ -177,8 +204,13 @@ export default function TaskConfig() {
             : e instanceof Error
               ? e.message
               : String(e);
-      setError(msg);
+      setError(dispatchMayHaveBeenSent
+        ? (isRTL ? 'قد يكون طلب التشغيل تم إرساله. افتح الجلسات قبل إعادة المحاولة.' : 'Dispatch may have been sent. Review Sessions before retrying.')
+        : created
+        ? (isRTL ? 'لم يتم إرسال طلب التشغيل. قد تنتهي جلسة التجهيز تلقائيًا. ' : 'Dispatch was not sent. The prepared gateway session may expire automatically. ') + msg
+        : msg);
     } finally {
+      launching.current = false;
       setBusy(false);
     }
   };
@@ -215,6 +247,11 @@ export default function TaskConfig() {
         {selectedAgent ? <Card style={{ marginTop: spacing.md }}>
           <CostBadge kind={costAccessFor(selectedAgent.id).kind} isRTL={isRTL}/>
           <Text style={styles.note}>{isRTL ? costAccessFor(selectedAgent.id).detailAr : costAccessFor(selectedAgent.id).detail}</Text>
+          {selectedMode==='opencode'&&webAvailable ? <Pressable accessibilityRole="checkbox" accessibilityState={{checked:requestWeb}} onPress={()=>setWebConsent(v=>v===consentKey?'':consentKey)} style={styles.optIn}>
+            <View style={[styles.checkBox,requestWeb&&{backgroundColor:colors.brand}]}><Text style={{color:colors.bg}}>{requestWeb?'✓':''}</Text></View>
+            <Text style={[styles.muted,{flex:1}]}>{isRTL?'ابدأ خدمة OpenCode Web المعزولة بجانب الطرفية (يستخدم وقت المشغّل)':'Start isolated OpenCode Web alongside terminal (uses runner time)'}</Text>
+          </Pressable> : null}
+          {selectedMode==='opencode'&&!webAvailable ? <Text style={styles.note}>{isRTL?'تشغيل الويب المعزول يحتاج دعم WebView والبوابة. ستعمل الطرفية الأصلية فقط.':'Isolated web needs supported WebView and gateway. Native terminal remains available.'}</Text>:null}
           {proof ? <Text style={styles.note}>{proof.version} · {isRTL ? proof.ar : proof.en}</Text> : null}
           {experimental ? <><Text style={styles.note}>{isRTL ? 'التشغيل الأصلي تجريبي. لا توجد نتيجة تحقق كاملة من تسجيل الدخول أو جودة الإجابات. قد يطلب المزوّد اشتراكاً أو ربطاً منفصلاً. لا تدخل مفاتيح API أو الأسرار في الطرفية القابلة لإعادة العرض. لا تسجّل الدخول إلا إذا كنت مؤهلاً حسب شروط المزوّد، ولا تبدأ استخداماً مدفوعاً دون مراجعة التكلفة.' : 'Experimental native startup. Full sign-in and inference are not verified. The provider may require a subscription or separate configuration. Never type API keys or secrets into the replayed terminal. Only authenticate if eligible under the applicable provider terms, and review charges before use.'}</Text>
           <Pressable accessibilityRole="checkbox" accessibilityState={{checked: experimentalConsent}} onPress={() => setConsentFor(value => value === consentKey ? '' : consentKey)} style={styles.optIn}>
@@ -231,7 +268,7 @@ export default function TaskConfig() {
               if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) void Linking.openURL(`https://github.com/${repo}/blob/${encodeURIComponent(ref)}/${AGENT_HUB_WORKFLOW_PATH}`).catch(() => setWorkflowError('Could not open GitHub.'));
             }} /> : null}
             {workflow && workflow.status !== 'current' ? <Button title={workflow.status === 'missing' ? (isRTL ? 'تثبيت ملف التشغيل' : 'Install runner workflow') : (isRTL ? 'تحديث ملف التشغيل' : 'Upgrade runner workflow')} onPress={reviewWorkflow} disabled={!validSelection || busy || workflowChecking} /> : null}
-            {!workflow && !workflowChecking ? <Button title={isRTL ? 'إعادة الفحص' : 'Check again'} variant="secondary" onPress={checkWorkflow} /> : null}
+            {!workflow && !workflowChecking ? (needsGitHub ? <Button title={isRTL?'اربط GitHub':'Connect GitHub'} onPress={()=>router.push(loginForLaunch(selectedMode))}/> : <Button title={isRTL ? 'إعادة الفحص' : 'Check again'} variant="secondary" onPress={checkWorkflow} />) : null}
             {workflowError ? <Text style={styles.error}>{workflowError}</Text> : null}
           </View>
         </Card>
@@ -318,3 +355,4 @@ const styles = StyleSheet.create({
     marginTop: spacing.md,
   },
 });
+

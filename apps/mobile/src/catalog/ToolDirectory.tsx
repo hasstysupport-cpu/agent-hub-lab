@@ -45,12 +45,13 @@ function Chip({ text, selected, onPress }: { text: string; selected: boolean; on
   </Pressable>;
 }
 
-export function ToolDirectory({ isRTL, onDetails, onLaunch, initialEvidence = 'all' }: {
+export function ToolDirectory({ isRTL, onDetails, onLaunch, initialEvidence = 'all', launchContext = 'review-task' }: {
   isRTL: boolean;
   onDetails: (item: AgentCatalogItem) => void;
   /** Only emitted for a verified, locally wired route. Directory alone never starts a job. */
   onLaunch?: (item: AgentCatalogItem) => void;
   initialEvidence?: EvidenceFilter;
+  launchContext?: 'choose-project' | 'review-task';
 }) {
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<ToolFilter>('all');
@@ -87,6 +88,8 @@ export function ToolDirectory({ isRTL, onDetails, onLaunch, initialEvidence = 'a
         const state = readinessText(verdict, isRTL);
         const cost = costAccessFor(item.id);
         const workspace = officialWorkspaceFor(item);
+        const direct = verdict.launchHere && !!onLaunch;
+        const launchLabel = launchContext === 'choose-project' ? (isRTL ? 'التثبيت والتشغيل' : 'Set up & launch') : (isRTL ? 'راجع وشغّل' : 'Review & launch');
         return <View key={item.id} style={[styles.card, verdict.launchHere && styles.cardReady]}>
           <Pressable accessibilityRole="button" accessibilityLabel={`${item.name}, ${state.label}, ${isRTL ? 'التفاصيل' : 'details'}`} onPress={() => onDetails(item)} style={({ pressed }) => [styles.cardBody, pressed && styles.pressed]}>
             <View style={[styles.row, isRTL && styles.rowRTL]}>
@@ -102,14 +105,14 @@ export function ToolDirectory({ isRTL, onDetails, onLaunch, initialEvidence = 'a
             <Text style={[styles.desc, isRTL && styles.alignRTL]} numberOfLines={2}>{item.shortDescription}</Text>
             <Text style={[styles.detail, isRTL && styles.alignRTL]}>{state.detail}</Text>
           </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel={`${item.name}, ${isRTL ? 'دليل التثبيت والتشغيل' : 'install and launch guide'}`} onPress={() => onDetails(item)} style={({ pressed }) => [styles.guideButton, verdict.launchHere && styles.guideReady, isRTL && styles.rowRTL, pressed && styles.pressed]}>
-            <BookOpen size={18} color={verdict.launchHere ? colors.bg : colors.brand} />
-            <Text style={[styles.guideText, verdict.launchHere && styles.guideReadyText]}>{verdict.launchHere ? (isRTL ? 'دليل التثبيت والتشغيل' : 'Install & launch guide') : workspace ? (isRTL ? 'دليل مساحة العمل الخارجية' : 'External workspace guide') : (isRTL ? 'الإعداد والتعليمات الرسمية' : 'Setup & official guide')}</Text>
-            <ChevronRight size={17} color={verdict.launchHere ? colors.bg : colors.textMuted} style={isRTL ? { transform: [{ rotate: '180deg' }] } : undefined} />
-          </Pressable>
-          {verdict.launchHere && onLaunch ? <Pressable accessibilityRole="button" accessibilityLabel={isRTL ? `متابعة باستخدام ${item.name}` : `Continue with ${item.name}`} onPress={() => onLaunch(item)} style={({ pressed }) => [styles.launchButton, pressed && styles.pressed]}>
-            <TerminalSquare size={17} color={colors.bg} /><Text style={styles.launchText}>{isRTL ? `متابعة باستخدام ${item.name}` : `Continue with ${item.name}`}</Text>
+          {direct ? <Pressable accessibilityRole="button" accessibilityLabel={`${item.name}, ${launchLabel}`} onPress={() => onLaunch?.(item)} style={({ pressed }) => [styles.launchButton, isRTL && styles.rowRTL, pressed && styles.pressed]}>
+            <TerminalSquare size={19} color={colors.bg} /><View style={{flex:1,minWidth:0}}><Text style={[styles.launchText,isRTL&&styles.alignRTL]}>{launchLabel}</Text><Text style={[styles.launchSub,isRTL&&styles.alignRTL]}>{launchContext==='choose-project'?(isRTL?'اختار المشروع والفرع':'Choose project and branch'):(isRTL?'راجع ملف التشغيل والمهمة':'Review workflow and task')}</Text></View><ChevronRight size={17} color={colors.bg} style={isRTL ? { transform: [{ rotate: '180deg' }] } : undefined}/>
           </Pressable> : null}
+          <Pressable accessibilityRole="button" accessibilityLabel={`${item.name}, ${isRTL ? 'دليل التثبيت والتشغيل' : 'install and launch guide'}`} onPress={() => onDetails(item)} style={({ pressed }) => [styles.guideButton, verdict.launchHere && !direct && styles.guideReady, isRTL && styles.rowRTL, pressed && styles.pressed]}>
+            <BookOpen size={18} color={verdict.launchHere&&!direct ? colors.bg : colors.brand} />
+            <Text style={[styles.guideText, verdict.launchHere&&!direct && styles.guideReadyText]}>{verdict.launchHere ? (isRTL ? 'دليل التثبيت والتشغيل' : 'Install & launch guide') : workspace ? (isRTL ? 'دليل مساحة العمل الخارجية' : 'External workspace guide') : (isRTL ? 'الإعداد والتعليمات الرسمية' : 'Setup & official guide')}</Text>
+            <ChevronRight size={17} color={verdict.launchHere&&!direct ? colors.bg : colors.textMuted} style={isRTL ? { transform: [{ rotate: '180deg' }] } : undefined} />
+          </Pressable>
         </View>;
       })}
       {items.length === 0 ? <View style={styles.empty}><Text style={styles.summaryTitle}>{isRTL ? 'لا توجد نتائج' : 'No matches'}</Text><Text style={styles.summaryNote}>{isRTL ? 'جرّب بحثاً أو مرشحاً آخر.' : 'Try a different search or filter.'}</Text><Pressable accessibilityRole="button" onPress={() => { setKind('all'); setEvidence('all'); setQuery(''); setFreeOnly(false); }} style={styles.chip}><Text style={styles.chipText}>{isRTL ? 'مسح الفلاتر' : 'Clear filters'}</Text></Pressable></View> : null}
@@ -150,8 +153,9 @@ const styles = StyleSheet.create({
   guideReady: { backgroundColor: colors.brand, borderColor: colors.brand },
   guideText: { flex: 1, color: colors.brand, fontFamily: fonts.interfaceSemiBold, fontSize: typeScale.caption },
   guideReadyText: { color: colors.bg },
-  launchButton: { marginHorizontal: spacing.md, marginBottom: spacing.md, backgroundColor: colors.brand, borderRadius: radius.md, minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm },
+  launchButton: { marginHorizontal: spacing.md, marginBottom: spacing.md, backgroundColor: colors.brand, borderRadius: radius.md, minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
   launchText: { color: colors.bg, fontFamily: fonts.interfaceSemiBold, fontSize: typeScale.body },
+  launchSub: { color: colors.bg, fontFamily: fonts.interface, fontSize: typeScale.micro, opacity: 0.85, marginTop: 2 },
   pressed: { opacity: 0.72 },
   empty: { padding: spacing.xl, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, alignItems: 'center', gap: spacing.sm },
 });

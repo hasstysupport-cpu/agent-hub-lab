@@ -5,6 +5,7 @@ import { BookOpen, ExternalLink, FolderGit2, TerminalSquare } from 'lucide-react
 import type { AgentCatalogItem } from '@agenthub/catalog';
 import { Button } from '../components/ui';
 import { colors, fonts, spacing, radius, typeScale } from '../theme';
+import { catalogSetupRoute } from './launch-intent';
 import { agentGuide } from './launch-guide';
 
 export function LaunchGuide({ item, isRTL, repo, ref }: { item: AgentCatalogItem; isRTL: boolean; repo?: string; ref?: string }) {
@@ -12,6 +13,8 @@ export function LaunchGuide({ item, isRTL, repo, ref }: { item: AgentCatalogItem
   const [error, setError] = useState('');
   const plan = agentGuide(item, repo, ref);
   const ready = plan.readiness.launchHere;
+  const route = catalogSetupRoute(item,repo,ref);
+  const selectedProject = route?.pathname === '/task-config';
   const rtlText = { textAlign: isRTL ? 'right' as const : 'left' as const };
   const rowDirection = isRTL ? styles.reverse : undefined;
   const copy = (en: string, ar: string) => isRTL ? ar : en;
@@ -35,19 +38,18 @@ export function LaunchGuide({ item, isRTL, repo, ref }: { item: AgentCatalogItem
     <View style={[styles.heading, rowDirection]}>
       <View style={styles.icon}><BookOpen size={22} color={colors.brand}/></View>
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={[styles.title, rtlText]}>{copy('Install & launch', 'التثبيت والتشغيل')}</Text>
+        <Text style={[styles.title, rtlText]}>{ready ? copy('Install & launch', 'التثبيت والتشغيل') : copy('Official setup guide', 'دليل الإعداد الرسمي')}</Text>
         <Text style={[styles.subtitle, rtlText]}>{ready ? (plan.readiness.reason === 'codex' ? copy('Connected Codex workflow', 'مسار Codex المتصل') : copy('Experimental native launch · explicit opt-in', 'تشغيل أصلي تجريبي · يحتاج موافقتك')) : reference ? copy('Reference only · retired or unavailable', 'مرجع فقط · متوقف أو غير متاح') : workspace ? copy('Separate provider-hosted workspace', 'مساحة عمل خارجية لدى المزوّد') : copy('Not launchable in this app yet', 'لا يمكن تشغيله من التطبيق حالياً')}</Text>
       </View>
     </View>
     {ready ? <>
-      {plan.route ? <View style={styles.context}>
+      {selectedProject ? <View style={styles.context}>
         <Text style={[styles.description, rtlText]}>{copy('Selected project & branch', 'المشروع والفرع المختاران')}</Text>
         <Text style={styles.code}>{repo} · {ref}</Text>
       </View> : null}
-      <Button title={plan.route ? copy('Review task & continue', 'راجع المهمة وتابع') : copy('Choose project & branch', 'اختر المشروع والفرع')} onPress={() => {
-        if (plan.route) router.push(plan.route);
-        else if (plan.readiness.mode) router.push({pathname: '/(tabs)/projects', params: { agentId: plan.readiness.mode }});
-      }} icon={plan.route ? <TerminalSquare size={18} color={colors.bg}/> : <FolderGit2 size={18} color={colors.bg}/>}/>
+      <Button title={selectedProject ? copy('Review & launch', 'راجع وشغّل') : copy('Set up & launch', 'التثبيت والتشغيل')} onPress={() => {
+        if (route) router.push(route);
+      }} icon={selectedProject ? <TerminalSquare size={18} color={colors.bg}/> : <FolderGit2 size={18} color={colors.bg}/>}/>
     </> : null}
     {workspace ? <>
       <Button title={copy('Open official workspace', 'افتح مساحة العمل الرسمية')} variant="secondary" onPress={() => void open(workspace.url)} icon={<ExternalLink size={17} color={colors.brand}/>}/>

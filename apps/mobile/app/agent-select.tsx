@@ -7,6 +7,7 @@ import { Button } from '../src/components/ui';
 import { EnvironmentMark } from '../src/components/mark';
 import { ToolDirectory } from '../src/catalog/ToolDirectory';
 import { launchableAgent, taskRouteFor } from '../src/catalog/readiness';
+import { explicitLaunchAgent, projectSetupRoute } from '../src/catalog/launch-intent';
 import { useI18n } from '../src/i18n';
 import { colors, fonts, radius, spacing, typeScale } from '../src/theme';
 
@@ -22,8 +23,9 @@ export default function AgentSelect() {
   const repo = readRepo(params.repo);
   const ref = typeof params.ref === 'string' ? params.ref : '';
   const { t, isRTL } = useI18n();
-  const launchableProject = Boolean(repo.trim() && ref.trim());
-  const preferred = launchableAgent(params.agentId);
+  const launchableProject = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) && Boolean(ref.trim());
+  const preferredId = explicitLaunchAgent(params.agentId);
+  const preferred = preferredId ? launchableAgent(preferredId) : null;
   const route = preferred ? taskRouteFor(preferred, repo, ref) : null;
   const guideFor = (id: string) => router.push({ pathname: '/catalog/agents/[id]', params: { id, repo, ref } });
 
@@ -50,7 +52,8 @@ export default function AgentSelect() {
         {launchableProject ? <>
           <View style={[styles.detailRow, isRTL && styles.reverse]}><Text style={styles.label}>{t('task_branch')}</Text><Text style={styles.value}>{ref}</Text></View>
           <View style={[styles.detailRow, isRTL && styles.reverse]}><View style={styles.envLabel}><EnvironmentMark id="linux" /><Text style={styles.label}>{t('agent_env')}</Text></View><Text style={styles.value}>{t('agent_env_value')}</Text></View>
-        </> : <Button title={isRTL ? 'اختر المشروع والفرع' : 'Choose project & branch'} onPress={() => router.push({pathname: '/(tabs)/projects', params: route?.params.agentId ? { agentId: route.params.agentId } : typeof params.agentId === 'string' ? { agentId: params.agentId } : {} })} />}
+        </> : <Button title={isRTL ? 'اختر المشروع والفرع' : 'Choose project & branch'} onPress={() => router.push(projectSetupRoute(preferredId))} />}
+        {launchableProject ? <Button title={isRTL ? 'غيّر المشروع والفرع' : 'Change project & branch'} variant="secondary" onPress={()=>router.push(projectSetupRoute(preferredId))}/> : null}
         {route ? <Button title={isRTL ? `متابعة باستخدام ${preferred?.name}` : `Continue with ${preferred?.name}`} onPress={() => router.push(route)} icon={<TerminalSquare size={18} color={colors.bg} />} /> : null}
         {preferred ? <Button title={isRTL ? 'دليل التثبيت والتشغيل' : 'Install & launch guide'} variant="secondary" onPress={() => guideFor(preferred.id)} icon={<BookOpen size={18} color={colors.brand}/>}/> : null}
         <View style={[styles.notice, isRTL && styles.reverse]}>

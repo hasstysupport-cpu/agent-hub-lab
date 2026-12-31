@@ -23,12 +23,13 @@ import {
 export type GatewayEvent =
   | { type: 'status'; phase: string; data?: Record<string, unknown> }
   | { type: 'terminal'; text: string; seq: number }
+  | { type: 'terminal_reset'; streamId?: string }
   | { type: 'device_code'; url: string; code: string; raw?: string }
   | { type: 'git_status'; data: Record<string, unknown> }
   | { type: 'git_push_result'; data: Record<string, unknown> }
   | { type: 'auth_completed' }
   | { type: 'auth_failed'; message: string }
-  | { type: 'runner_connected'; data: Record<string, unknown> }
+  | { type: 'runner_connected'; data: Record<string, unknown>; projectShell: boolean }
   | { type: 'runner_disconnected'; code: number }
   | { type: 'agent_started'; agent: string; providerAuthenticated?: boolean }
   | { type: 'agent_exited'; code: number }
@@ -101,6 +102,8 @@ export class TerminalConnection {
   private closedByUser = false;
   private ready = false;
   private lastSeq = 0;
+  // Output sequence numbers are scoped to one bridge process, not the app session.
+  private streamId: string | null = null;
   private reconnectAttempts = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private handshakeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -186,11 +189,17 @@ export class TerminalConnection {
         if (typeof data === 'string') {
           const msg = parseControl(data);
           if (msg?.t === 'session.ready' && !this.ready) {
+            // The auth-ready snapshot identifies the current bridge generation
+            // before replay is requested, including a restart while offline.
+            this.observeStatusStream(msg.d);
             this.ready = true;
             this.reconnectAttempts = 0;
             if (this.handshakeTimer) clearTimeout(this.handshakeTimer);
             this.handshakeTimer = null;
-            this.sendControl('session.attach', { last_seq: this.lastSeq });
+            this.sendControl('session.attach', {
+              last_seq: this.lastSeq,
+              ...(this.streamId ? { stream_id: this.streamId } : {}),
+            });
             this.flushResize();
             if (!current()) return;
             this.startHeartbeat(ws);
@@ -269,6 +278,40 @@ export class TerminalConnection {
     }, delay);
   }
 
+  private resetStream(streamId: string | null): void {
+    this.lastSeq = 0;
+    this.output = [];
+    this.outputBytes = 0;
+    this.cachedRunner = null;
+    this.cachedAgent = null;
+    this.cachedCode = null;
+    this.emit({ type: 'terminal_reset', ...(streamId ? { streamId } : {}) });
+  }
+
+  private observeStream(data: unknown, legacyFresh = false): void {
+    if (!data || typeof data !== 'object') return;
+    const runner = data as Record<string, unknown>;
+    const value = runner.stream_id;
+    // The bridge emits a UUID, while the Worker's preliminary attachment
+    // notification can omit it. Absence is not evidence of a restart.
+    const id = typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
+      ? value.toLowerCase() : null;
+    if (id) {
+      if (id === this.streamId) return;
+      const hadStream = this.streamId !== null || this.lastSeq > 0 || this.output.length > 0;
+      this.streamId = id;
+      if (hadStream) this.resetStream(id);
+    } else if (legacyFresh && this.streamId === null && value === undefined && runner.reattached === false && this.lastSeq > 0) {
+      // Legacy bridge sends this only on a live original attach. Never infer a
+      // restart from the cached status payload or a preliminary Worker event.
+      this.resetStream(null);
+    }
+  }
+
+  private observeStatusStream(data: Record<string, unknown> | undefined): void {
+    this.observeStream(data?.runner);
+  }
+
   private handleControl(raw: string): void {
     const msg = parseControl(raw);
     if (!msg) return;
@@ -277,6 +320,7 @@ export class TerminalConnection {
       case 'session.ready':
       case 'session.status':
       case 'session.created':
+        this.observeStatusStream(d);
         this.emit({ type: 'status', phase: String(d.phase || 'pending'), data: d });
         if (d.phase === 'closed') {
           this.emit({ type: 'session_closed', reason: 'session closed' });
@@ -299,7 +343,15 @@ export class TerminalConnection {
         this.emit({ type: 'auth_failed', message: String(d.message || 'authentication failed') });
         break;
       case 'runner.connected':
-        this.emit({ type: 'runner_connected', data: d });
+        this.observeStream(d, true);
+        // This capability is a separate verified tmux binding, not proof the
+        // provider has started or authenticated. Missing/legacy metadata is off.
+        this.emit({
+          type: 'runner_connected',
+          data: d,
+          projectShell: d.project_shell === true && typeof d.stream_id === 'string'
+            && d.stream_id.toLowerCase() === this.streamId,
+        });
         this.flushResize();
         break;
       case 'runner.disconnected':
@@ -330,9 +382,10 @@ export class TerminalConnection {
     const tag = b[0];
     if (tag !== 0x02 && tag !== 0x03) return;
     const seq = new DataView(b.buffer, b.byteOffset, b.byteLength).getUint32(1) >>> 0;
-    if (tag === 0x03 && seq <= this.lastSeq) return; // ignore only replay overlap
-    // A restarted bridge may start a new live sequence at 1. Never discard
-    // real live output merely because an earlier bridge sequence was higher.
+    // Once the bridge generation is known, both live retransmits and replay
+    // can overlap. Without an ID, retain legacy behavior for real live data
+    // because a legacy bridge may have restarted its counter without notice.
+    if ((this.streamId !== null || tag === 0x03) && seq <= this.lastSeq) return;
     this.lastSeq = seq;
     const text = new TextDecoder().decode(b.subarray(5));
     const event: OutputEvent = { type: 'terminal', text, seq };
@@ -351,7 +404,7 @@ export class TerminalConnection {
   }
 
   sendResize(cols: number, rows: number): void {
-    if (!Number.isInteger(cols) || !Number.isInteger(rows) || cols < 10 || rows < 4 || cols > 500 || rows > 500) return;
+    if (!Number.isInteger(cols) || !Number.isInteger(rows) || cols < 10 || rows < 4 || cols > 400 || rows > 200) return;
     this.pendingResize = { cols, rows };
     this.flushResize();
   }
@@ -412,7 +465,14 @@ export class TerminalConnection {
   }
 
   private emit(e: GatewayEvent): void {
-    if (e.type === 'connection') this.connectionState = e;
+    if (e.type === 'connection') {
+      this.connectionState = e;
+      if (e.state !== 'open') {
+        // Await an authenticated current runner capability after reconnect.
+        this.cachedRunner = null;
+        this.cachedAgent = null;
+      }
+    }
     else if (e.type === 'status') {
       this.cachedStatus = e;
       if (typeof e.data?.runner_attached === 'boolean') {
@@ -426,7 +486,12 @@ export class TerminalConnection {
       this.cachedRunner = e;
       if (e.type === 'runner_disconnected') this.cachedAgent = null;
     }
-    else if (e.type === 'agent_started' || e.type === 'agent_exited') this.cachedAgent = e;
+    else if (e.type === 'agent_started' || e.type === 'agent_exited') {
+      this.cachedAgent = e;
+      if (e.type === 'agent_exited' && this.cachedRunner?.type === 'runner_connected') {
+        this.cachedRunner = { ...this.cachedRunner, projectShell: false };
+      }
+    }
     else if (e.type === 'device_code') this.cachedCode = e;
     else if (e.type === 'auth_completed' || e.type === 'auth_failed' || e.type === 'session_closed') this.cachedCode = null;
     for (const listener of this.listeners) {

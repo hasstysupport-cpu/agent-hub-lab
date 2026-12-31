@@ -33,73 +33,35 @@ export const TERMINAL_APP_JS = `
   var fit = new window.FitAddon.FitAddon();
   term.loadAddon(fit);
   term.open(el);
+  if (window.__ahEnhanceBidi) window.__ahEnhanceBidi(term, el);
   fit.fit();
 
+  // Mobile IME sends through xterm's standard onData path; only actual remote
+  // bytes are written into the terminal. Older browser fallback stays stock.
+  var mobileInput = typeof window.__ahInstallMobileIme === 'function'
+    ? window.__ahInstallMobileIme(term, el, function (d) { term.input(d, true); }) : null;
+  window.__ahResetInput = function () { if (mobileInput) mobileInput.reset(); };
+  window.__ahInputEnabled = function (enabled) { if (mobileInput) mobileInput.setEnabled(enabled); };
+  window.__ahSendKey = function (data) { if (mobileInput) mobileInput.externalKey(data); else term.input(data, true); };
   term.onData(function (d) { post({ type: 'input', data: d }); });
 
   window.__ahWrite = function (s) { term.write(s); };
-  window.__ahClear = function () { term.reset(); };
-  // Explicit touch selection mode. Native xterm pointer/mouse input remains
-  // unchanged when this mode is off (including tmux and app mouse protocols).
+  window.__ahClear = function () { if (touchSelection) touchSelection.setEnabled(false, true); term.reset(); };
+  // Long-press/handle selection remains on xterm's live buffer, never an
+  // alternate text pane. Short touch taps continue through xterm mouse IO.
   var wrap = document.getElementById('terminal-wrap');
-  var selecting = false;
-  var anchor = null;
-  var pointerId = null;
-  function block(e) { if (e.cancelable) e.preventDefault(); e.stopImmediatePropagation(); }
-  function cell(x, y) {
-    var screen = el.querySelector('.xterm-screen');
-    if (!screen || !term.cols || !term.rows) return null;
-    var r = screen.getBoundingClientRect();
-    if (!r.width || !r.height) return null;
-    var col = Math.max(0, Math.min(term.cols - 1, Math.floor((x - r.left) / (r.width / term.cols))));
-    var row = Math.max(0, Math.min(term.rows - 1, Math.floor((y - r.top) / (r.height / term.rows))));
-    return (term.buffer.active.viewportY + row) * term.cols + col;
-  }
-  function extend(x, y) {
-    var end = cell(x, y);
-    if (anchor === null || end === null) return;
-    var start = Math.min(anchor, end), last = Math.max(anchor, end);
-    term.select(start % term.cols, Math.floor(start / term.cols), last - start + 1);
-  }
-  function begin(x, y) { anchor = cell(x, y); extend(x, y); }
-  function finish(x, y) { extend(x, y); anchor = null; pointerId = null; }
-  if (window.PointerEvent) {
-    wrap.addEventListener('pointerdown', function (e) {
-      if (!selecting || !e.isPrimary) return;
-      block(e); pointerId = e.pointerId; begin(e.clientX, e.clientY);
-      try { wrap.setPointerCapture(e.pointerId); } catch (err) {}
-    }, true);
-    wrap.addEventListener('pointermove', function (e) {
-      if (!selecting || e.pointerId !== pointerId) return;
-      block(e); extend(e.clientX, e.clientY);
-    }, true);
-    wrap.addEventListener('pointerup', function (e) {
-      if (!selecting || e.pointerId !== pointerId) return;
-      block(e); finish(e.clientX, e.clientY);
-    }, true);
-    wrap.addEventListener('pointercancel', function () { anchor = null; pointerId = null; }, true);
-  } else {
-    wrap.addEventListener('touchstart', function (e) {
-      if (!selecting || !e.touches.length) return;
-      block(e); begin(e.touches[0].clientX, e.touches[0].clientY);
-    }, { capture: true, passive: false });
-    wrap.addEventListener('touchmove', function (e) {
-      if (!selecting || !e.touches.length) return;
-      block(e); extend(e.touches[0].clientX, e.touches[0].clientY);
-    }, { capture: true, passive: false });
-    wrap.addEventListener('touchend', function (e) {
-      if (!selecting || !e.changedTouches.length) return;
-      block(e); finish(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
-    }, { capture: true, passive: false });
-    wrap.addEventListener('touchcancel', function () { anchor = null; }, true);
-  }
-  ['mousedown', 'mouseup', 'mousemove', 'click', 'contextmenu'].forEach(function (name) {
-    wrap.addEventListener(name, function (e) { if (selecting) block(e); }, true);
+  var touchSelection = window.__ahInstallTouchSelection(term, el, wrap, {
+    resetInput: window.__ahResetInput,
+    mode: function (enabled) { post({ type: 'selection_mode', enabled: enabled }); },
+    copy: function () { window.__ahGetSelection('selection'); },
+    paste: function () { post({ type: 'touch_action', action: 'paste' }); }
   });
-  window.__ahSetSelecting = function (enabled) {
-    selecting = !!enabled; anchor = null; pointerId = null;
-    wrap.style.touchAction = selecting ? 'none' : '';
-    if (selecting) term.blur();
+  window.__ahSetSelecting = function (enabled) { touchSelection.setEnabled(enabled, false); };
+  window.__ahPaste = function (text) {
+    if (typeof text !== 'string' || !text) return;
+    touchSelection.setEnabled(false, true);
+    window.__ahResetInput();
+    term.paste(text);
   };
   window.__ahFocus = function () { term.focus(); };
   window.__ahGetSelection = function (mode) {

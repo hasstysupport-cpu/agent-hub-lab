@@ -3,7 +3,7 @@
  * vendored xterm.js. Exposes an imperative handle to write chunks, resize
  * fonts and clear; reports size/ready/input back to React Native.
  */
-import React, { forwardRef, useCallback, useImperativeHandle, useRef, useState } from 'react';
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { View } from 'react-native';
 import RnWebView, { type WebViewMessageEvent } from 'react-native-webview';
 import { buildTerminalHtml } from './terminal-html';
@@ -15,14 +15,20 @@ export interface TerminalHandle {
   copySelection: (mode?: 'selection' | 'visible' | 'auto') => void;
   setSelecting: (enabled: boolean) => void;
   focusTerminal: () => void;
+  resetInput: () => void;
+  sendKey: (data: string) => boolean;
+  paste: (text: string) => boolean;
 }
 
 export interface TerminalWebViewProps {
   initialFontSize: number;
   onReady?: () => void;
   onSize?: (cols: number, rows: number) => void;
-  onInput?: (data: string) => void;
+  onInput?: (data: string) => boolean | void;
+  inputEnabled?: boolean;
   onSelection?: (text: string, kind: 'selection' | 'visible') => void;
+  onSelectingChange?: (enabled: boolean) => void;
+  onTouchPaste?: () => void;
 }
 
 const escapeForInject = (s: string): string => JSON.stringify(s).slice(1, -1);
@@ -30,7 +36,7 @@ const escapeForInject = (s: string): string => JSON.stringify(s).slice(1, -1);
 const WebViewAny = RnWebView as unknown as React.ComponentType<any>;
 
 export const TerminalWebView = forwardRef<TerminalHandle, TerminalWebViewProps>(
-  function TerminalWebView({ initialFontSize, onReady, onSize, onInput, onSelection }, ref) {
+  function TerminalWebView({ initialFontSize, onReady, onSize, onInput, inputEnabled = true, onSelection, onSelectingChange, onTouchPaste }, ref) {
     const webRef = useRef<RnWebView>(null);
     const [html] = useState(() => buildTerminalHtml(initialFontSize));
     const ready = useRef(false);
@@ -38,6 +44,8 @@ export const TerminalWebView = forwardRef<TerminalHandle, TerminalWebViewProps>(
     const historyChars = useRef(0);
     const font = useRef(initialFontSize);
     const selecting = useRef(false);
+    const enabled = useRef(inputEnabled);
+    enabled.current = inputEnabled;
 
     const inject = useCallback((js: string) => {
       webRef.current?.injectJavaScript(`(function(){try{${js}}catch(e){}})();true;`);
@@ -52,6 +60,14 @@ export const TerminalWebView = forwardRef<TerminalHandle, TerminalWebViewProps>(
     const applySelection = useCallback(() => {
       inject(`window.__ahSetSelecting&&window.__ahSetSelecting(${selecting.current});`);
     }, [inject]);
+
+    const applyInputEnabled = useCallback(() => {
+      inject(`window.__ahInputEnabled&&window.__ahInputEnabled(${enabled.current});`);
+    }, [inject]);
+    const resetInput = useCallback(() => {
+      if (ready.current) inject('window.__ahResetInput&&window.__ahResetInput();');
+    }, [inject]);
+    useEffect(() => { if (ready.current) applyInputEnabled(); }, [inputEnabled, applyInputEnabled]);
 
     useImperativeHandle(
       ref,
@@ -87,10 +103,25 @@ export const TerminalWebView = forwardRef<TerminalHandle, TerminalWebViewProps>(
           if (ready.current) applySelection();
         },
         focusTerminal: () => {
-          if (ready.current) inject('window.__ahFocus&&window.__ahFocus();');
+          if (ready.current && enabled.current) {
+            webRef.current?.requestFocus();
+            inject('window.__ahFocus&&window.__ahFocus();');
+          }
+        },
+        resetInput,
+        paste: (text: string) => {
+          if (!ready.current || !enabled.current || !text) return false;
+          applyInputEnabled();
+          inject(`window.__ahPaste&&window.__ahPaste(${JSON.stringify(text)});`);
+          return true;
+        },
+        sendKey: (data: string) => {
+          if (!ready.current || !enabled.current || !data) return false;
+          inject(`window.__ahSendKey&&window.__ahSendKey(${JSON.stringify(data)});`);
+          return true;
         },
       }),
-      [inject, write, applyFont, applySelection, onSelection],
+      [inject, write, applyFont, applySelection, applyInputEnabled, resetInput, onSelection],
     );
 
     const onMessage = (e: WebViewMessageEvent) => {
@@ -101,16 +132,26 @@ export const TerminalWebView = forwardRef<TerminalHandle, TerminalWebViewProps>(
           cols?: number;
           rows?: number;
           kind?: 'selection' | 'visible';
+          enabled?: boolean;
+          action?: string;
         };
         if (msg.type === 'ready' && !ready.current) {
           ready.current = true;
           applyFont();
           applySelection();
+          applyInputEnabled();
           for (const text of history.current) write(text);
           onReady?.();
         }
         if (msg.type === 'size' && onSize) onSize(msg.cols || 0, msg.rows || 0);
-        if (msg.type === 'input' && onInput && msg.data) onInput(msg.data);
+        if (msg.type === 'input' && typeof msg.data === 'string' && msg.data) {
+          if (!enabled.current || !onInput || onInput(msg.data) === false) resetInput();
+        }
+        if (msg.type === 'selection_mode' && typeof msg.enabled === 'boolean') {
+          selecting.current = msg.enabled;
+          onSelectingChange?.(msg.enabled);
+        }
+        if (msg.type === 'touch_action' && msg.action === 'paste') onTouchPaste?.();
         if (msg.type === 'selection' && onSelection) onSelection(typeof msg.data === 'string' ? msg.data : '', msg.kind === 'visible' ? 'visible' : 'selection');
       } catch {
         /* malformed bridge message */
@@ -135,7 +176,7 @@ export const TerminalWebView = forwardRef<TerminalHandle, TerminalWebViewProps>(
           onError={(e: { nativeEvent: { description?: string } }) => console.warn('[terminal] webview error', e.nativeEvent.description)}
           renderError={() => <View style={{ flex: 1, backgroundColor: '#0A0E15' }} />}
           style={{ flex: 1, backgroundColor: '#0A0E15' }}
-          keyboardDisplayRequiresUserAction
+          keyboardDisplayRequiresUserAction={false}
           hideKeyboardAccessoryView
         />
       </View>

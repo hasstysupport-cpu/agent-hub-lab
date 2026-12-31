@@ -32,6 +32,8 @@ export default function TerminalScreen() {
   const termRef = useRef<TerminalHandle>(null);
   const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const connStateRef = useRef<ConnState>('connecting');
+  // Never deliver a clipboard confirmation to a replacement/reconnected PTY.
+  const clipboardEpoch = useRef(0);
   const [connState, setConnState] = useState<ConnState>('connecting');
   const [connLabel, setConnLabel] = useState(t('terminal_connecting'));
   const runnerOnlineRef = useRef<boolean | null>(null);
@@ -40,13 +42,23 @@ export default function TerminalScreen() {
   const [selecting, setSelecting] = useState(false);
   const [composerVisible, setComposerVisible] = useState(false);
   const [draft, setDraft] = useState('');
+  const draftRef = useRef('');
+  const changeDraft = (text: string) => { draftRef.current = text; setDraft(text); };
   const [copyStatus, setCopyStatus] = useState('');
   const [fullscreen, setFullscreen] = useState(false);
   const [toolsVisible, setToolsVisible] = useState(false);
   const [ctrlActive, setCtrlActive] = useState(false);
+  const ctrlRef = useRef(false);
+  const toggleCtrl = () => { ctrlRef.current = !ctrlRef.current; setCtrlActive(ctrlRef.current); };
   const [fontSize, setFontSize] = useState(13);
   const [startedAt, setStartedAt] = useState<number>(record?.createdAt || Date.now());
   const [agentStarted, setAgentStarted] = useState(false);
+  // Explicit capability from the actual runner; never infer from app version.
+  const [projectShellReady, setProjectShellReady] = useState(false);
+  const projectShellRef = useRef(false);
+  const publishProjectShell = useCallback((ready: boolean) => {
+    projectShellRef.current = ready; setProjectShellReady(ready);
+  }, []);
   const [codeReady, setCodeReady] = useState(false);
   // Rolling tail of the stream: the only place a checkpoint summary can come from.
   const tailRef = useRef<string>('');
@@ -87,6 +99,17 @@ export default function TerminalScreen() {
 
   const handleEvent = useCallback(
     (event: GatewayEvent) => {
+      // New bridge generations must never retain stale input or output; this
+      // event is absent on old gateways and same-generation reconnects.
+      if ((event as { type: string }).type === 'terminal_reset') {
+        clipboardEpoch.current++;
+        if (flushTimer.current) clearTimeout(flushTimer.current);
+        flushTimer.current = null;
+        pending.current = []; tailRef.current = ''; streamRef.current = '';
+        setReadableText(''); termRef.current?.resetInput(); termRef.current?.clear();
+        setAgentStarted(false); setCodeReady(false); publishProjectShell(false);
+        return;
+      }
       switch (event.type) {
         case 'terminal':
           pushOutput(event.text);
@@ -98,8 +121,10 @@ export default function TerminalScreen() {
           }
           connStateRef.current = event.state;
           if (event.state !== 'open') {
+            clipboardEpoch.current++;
             runnerOnlineRef.current = null;
             setRunnerOnline(null);
+            publishProjectShell(false);
           }
           setConnState(event.state);
           setConnLabel(
@@ -120,20 +145,27 @@ export default function TerminalScreen() {
             : ['runner_connected', 'authenticating', 'active'].includes(event.phase);
           runnerOnlineRef.current = available;
           setRunnerOnline(available);
-          if (!available) setAgentStarted(false);
+          if (!available) { clipboardEpoch.current++; setAgentStarted(false); publishProjectShell(false); }
           break;
         }
         case 'runner_connected':
           runnerOnlineRef.current = true;
           setRunnerOnline(true);
+          // This is independent of provider login/start. Only the authenticated
+          // current-generation runner can advertise its installed shell binding.
+          publishProjectShell((event as typeof event & { projectShell?: boolean }).projectShell === true);
           break;
         case 'runner_disconnected':
+          clipboardEpoch.current++;
           runnerOnlineRef.current = false;
           setRunnerOnline(false);
           setAgentStarted(false);
+          publishProjectShell(false);
           break;
         case 'agent_exited':
+          clipboardEpoch.current++;
           setAgentStarted(false);
+          publishProjectShell(false);
           break;
         case 'agent_started':
           runnerOnlineRef.current = true;
@@ -153,6 +185,7 @@ export default function TerminalScreen() {
           recordSessionEvent(sid, 'auth_completed', {}).catch(() => {});
           break;
         case 'session_closed':
+          clipboardEpoch.current++;
           recordSessionEvent(sid, 'session_closed', { reason: event.reason ?? 'closed' }).catch(() => {});
           updateSession(sid, { phase: 'closed', endedAt: Date.now() });
           saveCheckpoint({ sessionId: sid, kind: 'summary', summary: tailRef.current }).catch(() => {});
@@ -171,7 +204,7 @@ export default function TerminalScreen() {
           break;
       }
     },
-    [pushOutput, router, sid, t, updateSession],
+    [pushOutput, router, sid, t, updateSession, publishProjectShell],
   );
 
   // ---- establish / reuse the session connection ----
@@ -195,6 +228,7 @@ export default function TerminalScreen() {
     })();
     return () => {
       disposed = true;
+      clipboardEpoch.current++;
       removeConnectionListener(sid, listener);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -241,17 +275,33 @@ export default function TerminalScreen() {
   }, [sid]);
 
   const sendUserInput = useCallback((text: string): boolean => {
-    if (ctrlActive && /^[a-z]$/i.test(text)) {
+    if (ctrlRef.current && /^[a-z]$/i.test(text)) {
       const sent = sendInput(String.fromCharCode(text.toLowerCase().charCodeAt(0) - 96));
-      if (sent) setCtrlActive(false);
+      if (sent) { ctrlRef.current = false; setCtrlActive(false); termRef.current?.resetInput(); }
       return sent;
     }
     return sendInput(text);
-  }, [sendInput, ctrlActive]);
+  }, [sendInput]);
 
-  const sendDraft = (enter = false) => {
-    const payload = draft + (enter ? '\r' : '');
-    if (payload && sendUserInput(payload)) setDraft('');
+  // Toolbar commands move/edit the real remote line and invalidate the local
+  // IME suffix context. No local echo and no queued input across disconnects.
+  const sendKey = (text: string) => {
+    termRef.current?.resetInput();
+    return sendInput(text);
+  };
+  const sendControlKey = (text: string) => composerVisible ? sendKey(text) : (termRef.current?.sendKey(text) ?? false);
+  const openProjectShell = () => {
+    if (!projectShellRef.current) return;
+    Alert.alert(label('Open project shell?', 'فتح شِل المشروع؟'),
+      label('Open a new terminal window in this repository. Your current agent keeps running.', 'افتح نافذة طرفية جديدة في المستودع نفسه، والوكيل الحالي يفضل شغال.'),
+      [{ text: t('cancel'), style: 'cancel' }, { text: label('Open shell', 'فتح الشِل'), onPress: () => {
+        if (projectShellRef.current) sendKey('\x02c');
+      } }]);
+  };
+  const previousProjectWindow = () => { if (projectShellReady) sendKey('\x02p'); };
+  const sendDraft = (enter = false, latest?: string) => {
+    const payload = (typeof latest === 'string' ? latest : draftRef.current) + (enter ? '\r' : '');
+    if (payload && sendKey(payload)) changeDraft('');
   };
 
   const setSelectionMode = (enabled: boolean) => {
@@ -266,15 +316,23 @@ export default function TerminalScreen() {
 
   const pasteFromClipboard = async () => {
     if (connStateRef.current !== 'open' || runnerOnlineRef.current === false) return;
+    const epoch = ++clipboardEpoch.current;
+    // Explicit paste requests leave selection before reading the clipboard, so
+    // the native input gate opens before the actual xterm paste is injected.
+    readableRef.current = false;
+    setReadable(false);
+    setSelectionMode(false);
+    setComposerVisible(false);
     try {
       const text = await getStringAsync();
-      if (!text) return;
+      if (!text || epoch !== clipboardEpoch.current) return;
       const paste = () => {
-        if (connStateRef.current !== 'open' || runnerOnlineRef.current === false) return;
+        if (epoch !== clipboardEpoch.current || connStateRef.current !== 'open' || runnerOnlineRef.current === false) return;
+        clipboardEpoch.current++;
         readableRef.current = false;
         setReadable(false);
         setSelectionMode(false);
-        sendInput(text);
+        if (!termRef.current?.paste(text)) setCopyStatus(label('Terminal busy. Tap Paste again.', 'الطرفية مش جاهزة. اضغط لصق مرة تانية.'));
       };
       if (/[\r\n]/.test(text)) {
         Alert.alert(label('Paste multiple lines?', 'لصق عدة سطور؟'), label('Line breaks may execute commands in the remote terminal.', 'السطور الجديدة ممكن تنفذ أوامر في الطرفية البعيدة.'), [
@@ -367,7 +425,7 @@ export default function TerminalScreen() {
     ? label('Runner not attached', 'الـRunner غير متصل') : connLabel;
   const ptyLabel = connState === 'connecting' || connState === 'error' ? 'PTY / CONNECTING'
     : canControl ? 'PTY / LIVE' : connected ? 'PTY / WAITING' : 'PTY / OFFLINE';
-  const repoName = record?.repo.split('/').pop() || sid.slice(0, 8) || label('Terminal', 'الطرفية');
+  const repoName = record?.displayName || record?.repo.split('/').pop() || sid.slice(0, 8) || label('Terminal', 'الطرفية');
   const statusColor = canControl ? colors.success : connState === 'closed' || connState === 'error' ? colors.error : colors.warning;
   const toolsTitle = label('Session tools', 'أدوات الجلسة');
   const openTools = () => { Keyboard.dismiss(); setToolsVisible(true); };
@@ -377,10 +435,19 @@ export default function TerminalScreen() {
     readableRef.current = false;
     setReadable(false);
     setSelectionMode(false);
-    // Visible native composer preserves multi-character input, IME and Arabic.
-    // Xterm itself still accepts touch/hardware keyboard in the live pane.
+    // The default route is the real xterm keyboard. The mobile IME adapter
+    // forwards committed edits immediately to the existing PTY.
+    setComposerVisible(false);
+    setTimeout(() => termRef.current?.focusTerminal(), 80);
+  };
+  // Optional explicit composition mode, never masquerading as terminal echo.
+  const showComposer = () => {
+    readableRef.current = false;
+    setReadable(false);
+    setSelectionMode(false);
+    termRef.current?.resetInput();
     setComposerVisible(true);
-    setTimeout(() => inputRef.current?.focus(), 300);
+    setTimeout(() => inputRef.current?.focus(), 120);
   };
   const returnToSessions = () => {
     Keyboard.dismiss();
@@ -439,7 +506,7 @@ export default function TerminalScreen() {
       {/* Keep xterm mounted while the readable overlay covers only this pane. */}
       <View style={styles.terminalBody}>
         <View style={styles.terminalGrid} accessibilityElementsHidden={readable} importantForAccessibility={readable ? 'no-hide-descendants' : 'auto'}>
-          <TerminalWebView ref={termRef} initialFontSize={fontSize} onReady={flush} onSize={onSize} onInput={readable || toolsVisible || selecting ? undefined : sendUserInput} onSelection={handleSelection} />
+          <TerminalWebView ref={termRef} initialFontSize={fontSize} onReady={flush} onSize={onSize} onInput={sendUserInput} inputEnabled={canControl && !readable && !toolsVisible && !selecting && !composerVisible} onSelection={handleSelection} onSelectingChange={setSelecting} onTouchPaste={pasteFromClipboard} />
         </View>
         {readable ? (
           <View style={styles.readableOverlay}>
@@ -460,49 +527,56 @@ export default function TerminalScreen() {
       {/* Explicit mobile controls: copy/select/paste and navigation keys are
           fixed, never hidden at the end of the horizontal shortcut strip. */}
       <View style={[styles.toolbar, { paddingBottom: Math.max(insets.bottom, spacing.xs) }]}>
-        {selecting && !readable ? <Text style={styles.controlHint}>{label('Drag over terminal text to select. Tap Copy, then leave Select mode.', 'اسحب فوق نص الطرفية للتحديد. اضغط نسخ، وبعدها اخرج من وضع التحديد.')}</Text> : null}
+        {selecting && !readable ? <Text style={styles.controlHint}>{label('Drag the handles to adjust the selection. Tap Copy or Done.', 'حرّك مقابض التحديد، واضغط نسخ أو تم.')}</Text> : null}
         {composerVisible && !readable ? (
           <View style={styles.composer}>
-            <TextInput ref={inputRef} style={styles.composerInput} value={draft} onChangeText={setDraft} onSubmitEditing={() => sendDraft(true)} placeholder={label('Type text / command', 'اكتب نص أو أمر')} placeholderTextColor={colors.textMuted} autoCorrect={false} autoCapitalize="none" spellCheck={false} returnKeyType="send" editable={canControl} accessibilityLabel={label('Terminal input', 'إدخال الطرفية')} />
+            <TextInput ref={inputRef} style={styles.composerInput} value={draft} onChangeText={changeDraft} onSubmitEditing={(e) => sendDraft(true, e.nativeEvent.text)} placeholder={label('Compose, then send', 'اكتب مسودة ثم أرسل')} placeholderTextColor={colors.textMuted} autoCorrect={false} autoCapitalize="none" spellCheck={false} returnKeyType="send" editable={canControl} accessibilityLabel={label('Terminal input', 'إدخال الطرفية')} />
             <Pressable onPress={() => sendDraft(false)} disabled={!canControl || !draft} style={[styles.fixedAction, (!canControl || !draft) && styles.disabled]} accessibilityRole="button" accessibilityLabel={label('Send text without Enter', 'إرسال النص بدون Enter')}><Text style={styles.toolTriggerText}>{label('Send', 'إرسال')}</Text></Pressable>
-            <Pressable onPress={() => { setComposerVisible(false); Keyboard.dismiss(); termRef.current?.focusTerminal(); }} style={styles.iconButton} accessibilityRole="button" accessibilityLabel={label('Close text input', 'إغلاق الإدخال')}><X size={20} color={colors.textSecondary} /></Pressable>
+            <Pressable onPress={() => { setComposerVisible(false); Keyboard.dismiss(); setTimeout(() => termRef.current?.focusTerminal(), 80); }} style={styles.iconButton} accessibilityRole="button" accessibilityLabel={label('Close text input', 'إغلاق الإدخال')}><X size={20} color={colors.textSecondary} /></Pressable>
           </View>
         ) : null}
         <View style={styles.toolbarTop}>
-          <Pressable onPress={showKeyboard} disabled={!canControl} style={[styles.toolbarAction, !canControl && styles.disabled]} accessibilityRole="button" accessibilityLabel={label('Show keyboard', 'إظهار لوحة المفاتيح')}><KeyboardIcon size={18} color={colors.textSecondary} /><Text style={styles.toolbarActionText}>{label('Type', 'اكتب')}</Text></Pressable>
+          <Pressable onPress={showKeyboard} disabled={!canControl} style={[styles.toolbarAction, !canControl && styles.disabled]} accessibilityRole="button" accessibilityLabel={label('Show keyboard', 'إظهار لوحة المفاتيح')}><KeyboardIcon size={18} color={colors.textSecondary} /><Text style={styles.toolbarActionText}>{label('Keyboard', 'كيبورد')}</Text></Pressable>
           <Pressable onPress={toggleReadable} style={[styles.toolbarAction, readable && styles.toolbarActionActive]} accessibilityRole="button" accessibilityState={{ selected: readable }} accessibilityLabel={label('Toggle Arabic readable view', 'تبديل العرض العربي')}><Languages size={18} color={readable ? colors.brand : colors.textSecondary} /><Text style={[styles.toolbarActionText, readable && { color: colors.brand }]}>{label('Arabic', 'عربي')}</Text></Pressable>
           <Pressable onPress={() => setFullscreen((v) => !v)} style={styles.toolbarAction} accessibilityRole="button" accessibilityLabel={fullscreen ? label('Exit fullscreen', 'خروج من ملء الشاشة') : t('terminal_fullscreen')}>{fullscreen ? <Minimize2 size={18} color={colors.textSecondary} /> : <Maximize2 size={18} color={colors.textSecondary} />}</Pressable>
           <Pressable onPress={openTools} style={styles.toolbarTool} accessibilityRole="button" accessibilityLabel={toolsTitle}><Settings2 size={18} color={colors.brand} /><Text style={styles.toolTriggerText}>{label('Tools', 'أدوات')}</Text></Pressable>
         </View>
         {!readable ? <>
-          <View style={styles.fixedRow}>
+          {(!fullscreen || selecting) ? <View style={styles.fixedRow}>
             <Pressable onPress={() => setSelectionMode(!selecting)} style={[styles.fixedAction, selecting && styles.toolbarActionActive]} accessibilityRole="button" accessibilityState={{ selected: selecting }} accessibilityLabel={label('Select terminal text', 'تحديد نص الطرفية')}><Text style={styles.toolTriggerText}>{selecting ? label('Done', 'تم') : label('Select', 'تحديد')}</Text></Pressable>
             <Pressable onPress={() => copySelection('auto')} style={styles.fixedAction} accessibilityRole="button" accessibilityLabel={label('Copy selection or visible text', 'نسخ المحدد أو النص الظاهر')}><Copy size={16} color={colors.brand} /><Text style={styles.toolTriggerText}>{label('Copy', 'نسخ')}</Text></Pressable>
             <Pressable onPress={pasteFromClipboard} disabled={!canControl} style={[styles.fixedAction, !canControl && styles.disabled]} accessibilityRole="button" accessibilityLabel={t('paste')}><ClipboardPaste size={16} color={colors.brand} /><Text style={styles.toolTriggerText}>{label('Paste', 'لصق')}</Text></Pressable>
-          </View>
+          </View> : null}
           {!selecting ? <>
             <View style={styles.fixedRow}>
-              <KeyBtn label="↑" onPress={() => sendInput('\x1b[A')} disabled={!canControl} />
-              <KeyBtn label="↓" onPress={() => sendInput('\x1b[B')} disabled={!canControl} />
-              <KeyBtn label="←" onPress={() => sendInput('\x1b[D')} disabled={!canControl} />
-              <KeyBtn label="→" onPress={() => sendInput('\x1b[C')} disabled={!canControl} />
-              <KeyBtn label="⏎" onPress={() => sendInput('\r')} disabled={!canControl} />
+              <KeyBtn label="↑" onPress={() => sendControlKey('\x1b[A')} disabled={!canControl} />
+              <KeyBtn label="↓" onPress={() => sendControlKey('\x1b[B')} disabled={!canControl} />
+              <KeyBtn label="←" onPress={() => sendControlKey('\x1b[D')} disabled={!canControl} />
+              <KeyBtn label="→" onPress={() => sendControlKey('\x1b[C')} disabled={!canControl} />
+              <KeyBtn label="⌫" onPress={() => sendControlKey('\x7f')} disabled={!canControl} />
+              <KeyBtn label="⏎" onPress={() => sendControlKey('\r')} disabled={!canControl} />
             </View>
+            {canControl && projectShellReady ? (
+              <View style={styles.fixedRow}>
+                <Pressable onPress={openProjectShell} style={styles.fixedAction} accessibilityRole="button" accessibilityLabel={label('Open project shell', 'فتح شِل المشروع')}><TerminalSquare size={17} color={colors.brand} /><Text style={styles.toolTriggerText}>{label('Shell', 'شِل')}</Text></Pressable>
+                <Pressable onPress={previousProjectWindow} style={styles.fixedAction} accessibilityRole="button" accessibilityLabel={label('Previous terminal window', 'نافذة الطرفية السابقة')}><ChevronLeft size={17} color={colors.brand} /><Text style={styles.toolTriggerText}>{label('Previous', 'السابق')}</Text></Pressable>
+              </View>
+            ) : null}
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.toolbarRow} keyboardShouldPersistTaps="always">
-              <KeyBtn label="Esc" onPress={() => sendInput('\x1b')} disabled={!canControl} />
-              <KeyBtn label="Tab" onPress={() => sendInput('\t')} disabled={!canControl} />
-              <Pressable onPress={() => setCtrlActive((c) => !c)} disabled={!canControl} accessibilityRole="button" accessibilityLabel="Ctrl" accessibilityState={{ selected: ctrlActive, disabled: !canControl }} style={[styles.keyBtn, ctrlActive ? styles.keyBtnActive : null, !canControl && styles.disabled]}><Text style={[styles.keyBtnText, ctrlActive ? { color: colors.bg } : null]}>Ctrl</Text></Pressable>
-              <KeyBtn label="C-c" onPress={() => sendInput('\x03')} disabled={!canControl} />
-              <KeyBtn label="C-d" onPress={() => sendInput('\x04')} disabled={!canControl} />
-              <KeyBtn label="PgUp" onPress={() => sendInput('\x1b[5~')} disabled={!canControl} />
-              <KeyBtn label="PgDn" onPress={() => sendInput('\x1b[6~')} disabled={!canControl} />
-              <KeyBtn label="Home" onPress={() => sendInput('\x1b[H')} disabled={!canControl} />
-              <KeyBtn label="End" onPress={() => sendInput('\x1b[F')} disabled={!canControl} />
+              <KeyBtn label="Esc" onPress={() => sendControlKey('\x1b')} disabled={!canControl} />
+              <KeyBtn label="Tab" onPress={() => sendControlKey('\t')} disabled={!canControl} />
+              <Pressable onPress={toggleCtrl} disabled={!canControl} accessibilityRole="button" accessibilityLabel="Ctrl" accessibilityState={{ selected: ctrlActive, disabled: !canControl }} style={[styles.keyBtn, ctrlActive ? styles.keyBtnActive : null, !canControl && styles.disabled]}><Text style={[styles.keyBtnText, ctrlActive ? { color: colors.bg } : null]}>Ctrl</Text></Pressable>
+              <KeyBtn label="C-c" onPress={() => sendControlKey('\x03')} disabled={!canControl} />
+              <KeyBtn label="C-d" onPress={() => sendControlKey('\x04')} disabled={!canControl} />
+              <KeyBtn label="PgUp" onPress={() => sendControlKey('\x1b[5~')} disabled={!canControl} />
+              <KeyBtn label="PgDn" onPress={() => sendControlKey('\x1b[6~')} disabled={!canControl} />
+              <KeyBtn label="Home" onPress={() => sendControlKey('\x1b[H')} disabled={!canControl} />
+              <KeyBtn label="End" onPress={() => sendControlKey('\x1b[F')} disabled={!canControl} />
             </ScrollView>
           </> : null}
           {copyStatus ? <Text style={styles.controlHint} accessibilityLiveRegion="polite">{copyStatus}</Text> : null}
         </> : null}
-        <View style={styles.toolbarMeta}><Text style={styles.metaText}>{t('terminal_font')} {fontSize}px</Text><View style={{ flex: 1 }} /><View style={[styles.stateDot, { backgroundColor: statusColor }]} /><Text style={styles.metaText} numberOfLines={1}>{readable ? label('Read-only', 'قراءة فقط') : displayConnLabel}</Text></View>
+        {!fullscreen ? <View style={styles.toolbarMeta}><Text style={styles.metaText}>{t('terminal_font')} {fontSize}px</Text><View style={{ flex: 1 }} /><View style={[styles.stateDot, { backgroundColor: statusColor }]} /><Text style={styles.metaText} numberOfLines={1}>{readable ? label('Read-only', 'قراءة فقط') : displayConnLabel}</Text></View> : null}
       </View>
 
       <Modal visible={toolsVisible} transparent animationType="slide" onRequestClose={closeTools} statusBarTranslucent>
@@ -530,9 +604,10 @@ export default function TerminalScreen() {
               </View>
               <Text style={styles.sheetSection}>{label('INPUT & CLIPBOARD', 'الإدخال والحافظة')}</Text>
               <View style={styles.toolList}>
-                <ToolRow icon={<KeyboardIcon size={20} color={colors.brand} />} title={label('Show keyboard', 'إظهار لوحة المفاتيح')} subtitle={label('Type complete text, including Arabic and IME', 'اكتب نص كامل بما فيه العربي')} onPress={withTools(showKeyboard)} disabled={!canControl} />
+                <ToolRow icon={<KeyboardIcon size={20} color={colors.brand} />} title={label('Show keyboard', 'إظهار لوحة المفاتيح')} subtitle={label('Live keyboard: letters and edits go directly to PTY', 'لوحة مباشرة: الحروف والتعديل يروحوا للطرفية')} onPress={withTools(showKeyboard)} disabled={!canControl} />
+                <ToolRow icon={<KeyboardIcon size={20} color={colors.brand} />} title={label('Compose text separately', 'اكتب مسودة منفصلة')} subtitle={label('Optional native editor; sends only when you choose', 'محرر اختياري يرسل لما تختار')} onPress={withTools(showComposer)} disabled={!canControl} />
                 {record?.initialTask ? <ToolRow icon={<Copy size={20} color={colors.brand}/>} title={label('Copy reviewed task', 'نسخ المهمة التي راجعتها')} subtitle={label('Paste it yourself after the agent is signed in', 'الصقها بنفسك بعد تسجيل الدخول إلى الوكيل')} onPress={withTools(() => { void setStringAsync(record.initialTask || '').catch(() => undefined); })} /> : null}
-                <ToolRow icon={<Copy size={20} color={colors.brand} />} title={label('Copy selection', 'نسخ النص المحدد')} subtitle={label('Use Select mode, drag, then copy', 'اضغط تحديد واسحب وبعدها انسخ')} onPress={withTools(() => copySelection('selection'))} disabled={readable} />
+                <ToolRow icon={<Copy size={20} color={colors.brand} />} title={label('Copy selection', 'نسخ النص المحدد')} subtitle={label('Long press text or use Select mode, then copy', 'اضغط مطولًا على النص أو استخدم التحديد ثم انسخ')} onPress={withTools(() => copySelection('selection'))} disabled={readable} />
                 <ToolRow icon={<Copy size={20} color={colors.brand} />} title={label('Copy visible text', 'نسخ النص الظاهر')} subtitle={label('Copy the current viewport without selecting', 'انسخ الشاشة الحالية بدون تحديد')} onPress={withTools(() => copySelection('visible'))} disabled={readable} />
                 <ToolRow icon={<ClipboardPaste size={20} color={colors.brand} />} title={t('paste')} subtitle={label('Paste into the connected terminal', 'لصق في الطرفية المتصلة')} onPress={withTools(pasteFromClipboard)} disabled={!canControl} />
                 <ToolRow icon={<Trash2 size={20} color={colors.textSecondary} />} title={t('terminal_clear')} subtitle={label('Clear display without ending the session', 'مسح العرض بدون إنهاء الجلسة')} onPress={withTools(clearDisplay)} />

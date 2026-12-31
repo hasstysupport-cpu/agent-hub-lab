@@ -4,16 +4,26 @@
  * WebSocket connection or session.
  */
 import { TerminalConnection, GatewayEvent } from './gateway';
-import { getGatewayUrl, getSessionCredential } from './secure-store';
+import { getGatewayUrl, getSessionCredential, getAccountScope, isAccountCurrent, subscribeAccountScope } from './secure-store';
 
 const connections = new Map<string, TerminalConnection>();
 const pending = new Map<string, Promise<TerminalConnection>>();
+// Sign-out/account switch closes only local sockets, never sends session.end.
+subscribeAccountScope(scope => {
+  if (scope) return;
+  pending.clear();
+  const previous = [...connections.values()];
+  connections.clear();
+  for (const conn of previous) conn.close();
+});
 
 export function getExistingConnection(sid: string): TerminalConnection | undefined {
   return connections.get(sid);
 }
 
 export async function ensureConnection(sid: string, onEvent?: (e: GatewayEvent) => void): Promise<TerminalConnection> {
+  const scope = await getAccountScope();
+  if (!scope || !isAccountCurrent(scope)) throw new Error('No account connected.');
   let conn = connections.get(sid);
   if (!conn) {
     let flight = pending.get(sid);
@@ -22,7 +32,7 @@ export async function ensureConnection(sid: string, onEvent?: (e: GatewayEvent) 
         const gateway = await getGatewayUrl();
         const token = await getSessionCredential(sid);
         if (!token) throw new Error('No session credential found — start a new session.');
-        if (pending.get(sid) !== flight) throw new Error('Session closed while connecting.');
+        if (!isAccountCurrent(scope) || pending.get(sid) !== flight) throw new Error('Session closed while connecting.');
         const created = new TerminalConnection(gateway, sid, token);
         connections.set(sid, created);
         return created;
@@ -32,7 +42,7 @@ export async function ensureConnection(sid: string, onEvent?: (e: GatewayEvent) 
     try { conn = await flight; }
     finally { if (pending.get(sid) === flight) pending.delete(sid); }
   }
-  if (connections.get(sid) !== conn) throw new Error('Session closed while connecting.');
+  if (!isAccountCurrent(scope) || connections.get(sid) !== conn) throw new Error('Session closed while connecting.');
   if (onEvent) conn.subscribe(onEvent);
   return conn;
 }

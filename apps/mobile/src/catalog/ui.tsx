@@ -1,5 +1,6 @@
 import React from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
+import { Box } from 'lucide-react-native';
 import type { CatalogStatus, RuntimeKind } from '@agenthub/catalog';
 import type { EnvironmentCatalogItem } from '@agenthub/catalog';
 import { catalogAssetSource, catalogLogo } from './logo-map';
@@ -130,8 +131,8 @@ export function CatalogMark({ logoId, size = 44 }: { logoId: string | null; size
   const source = logoId ? catalogLogo(logoId) : null;
   if (!source) {
     return (
-      <View style={[styles.tile, styles.tileEmpty, { width: size, height: size }]}>
-        <Text style={styles.emptyText}>no mark</Text>
+      <View accessibilityLabel="Generic tool icon; no verified brand mark" style={[styles.tile, styles.tileEmpty, { width: size, height: size }]}>
+        <Box size={Math.max(16, size - 20)} color={colors.textMuted} strokeWidth={1.7}/>
       </View>
     );
   }

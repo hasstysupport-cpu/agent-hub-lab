@@ -7,11 +7,12 @@ import { Button, Card, StepList, type StepItem } from '../../src/components/ui';
 import { useI18n } from '../../src/i18n';
 import { colors, spacing, typeScale, theme } from '../../src/theme';
 import { getPat } from '../../src/services/secure-store';
-import { listRuns, listJobsForRun, getRun, type WorkflowRun, type Job } from '../../src/services/github';
+import { listJobsForRun, getRun, type WorkflowRun, type Job } from '../../src/services/github';
 import { ensureConnection, disposeConnection, removeConnectionListener } from '../../src/services/connection-manager';
 import type { GatewayEvent } from '../../src/services/gateway';
 import { mobileAgentName } from '../../src/catalog/mobile-launch';
 import { useSessionStore } from '../../src/services/session-store';
+import { exactGatewayRunId, verifiedStoredRunId } from '../../src/services/launch-session-core';
 
 type LaunchState = {
   steps: StepItem[];
@@ -31,7 +32,7 @@ export default function Launch() {
   const record = getSession(sid);
   const repo = record?.repo || '';
   const agentName = mobileAgentName(record?.agentId ?? 'codex');
-  const createdAt = record?.createdAt || Date.now();
+
 
   const [steps, setSteps] = useState<StepItem[]>([
     { label: t('launch_preparing'), state: 'active' },
@@ -46,7 +47,8 @@ export default function Launch() {
   useEffect(() => { setSteps(prev => prev.map((step,i) => i === 5 ? {...step,label: isRTL ? `تثبيت ${agentName}` : `Installing ${agentName}`} : step)); }, [agentName,isRTL]);
   const [error, setError] = useState('');
   const [run, setRun] = useState<WorkflowRun | null>(null);
-  const runRef = useRef<WorkflowRun | null>(null);
+  const exactRunRef = useRef<number | undefined>(verifiedStoredRunId(record));
+  const [exactRunId, setExactRunId] = useState<number | undefined>(exactRunRef.current);
   const phaseRef = useRef('pending');
   const navigatedRef = useRef(false);
 
@@ -55,30 +57,54 @@ export default function Launch() {
   const markUpTo = (index: number, state: Exclude<StepItem['state'], 'error'>) =>
     setSteps((prev) => prev.map((s, i) => (i <= index && i > 0 ? { ...s, state: 'done' } : i === index ? { ...s, state } : s)));
 
-  const setPhase = (p: string) => {
-    phaseRef.current = p;
-  };
+  const setPhase = (p: string) => { phaseRef.current = p; };
+  useEffect(() => {
+    exactRunRef.current=verifiedStoredRunId(record);
+    setExactRunId(exactRunRef.current);
+    setRun(null);
+    navigatedRef.current=false;
+  }, [sid,repo]);
+  useEffect(() => {
+    const id=verifiedStoredRunId(record);
+    if(id&&!exactRunRef.current) { exactRunRef.current=id; setExactRunId(id); }
+  }, [record?.runId,record?.runIdSource]);
+
+  useEffect(() => {
+    if (record?.dispatchState === 'dispatched') { mark(0,'done'); mark(1,'done'); }
+  }, [record?.dispatchState]);
 
   // ---- watch the gateway session (runner attach, auth, agent start) ----
   useEffect(() => {
     if (!sid || !repo) return;
     let disposed = false;
+    const acceptRunner = (metadata: unknown, attached: boolean) => {
+      const id = exactGatewayRunId(metadata, repo);
+      if (!id) return;
+      if (exactRunRef.current && exactRunRef.current !== id) {
+        setError(isRTL ? 'تعارض معرف تشغيل الجلسة؛ لم يتم اعتماد أي تشغيل مختلف.' : 'Conflicting session run identity; no different run was accepted.');
+        return;
+      }
+      exactRunRef.current = id; setExactRunId(id);
+      mark(0,'done'); mark(1,'done');
+      // The authenticated gateway is the only authoritative correlation.
+      // Save even when navigation follows immediately.
+      void updateSession(sid, {
+        runId:id, runIdSource:'gateway', dispatchState:'dispatched',
+        ...(attached ? { phase:'active' as const } : {}),
+      }).then(() => {
+        if (disposed || !attached || navigatedRef.current) return;
+        navigatedRef.current=true;
+        router.replace({ pathname: record?.displayMode === 'web' ? `/web-ui/${sid}` : `/terminal/${sid}` });
+      }).catch(() => { if (!disposed) setError(isRTL ? 'تعذّر حفظ معرف التشغيل.' : 'Could not save the verified run identity.'); });
+    };
     const onEvent = (event: GatewayEvent) => {
       if (disposed) return;
-      if (event.type === 'status') setPhase(event.phase);
-      if (event.type === 'runner_connected') {
-        mark(0, 'done'); mark(1, 'done'); markUpTo(3, 'done');
-        // Go straight to the terminal. Each selected agent signs in inside its own UI, so there is no
-        // auth screen to wait on here.
-        if (!navigatedRef.current) {
-          navigatedRef.current = true;
-          updateSession(sid, { phase: 'active' });
-          router.replace({ pathname: `/terminal/${sid}` });
-        }
+      if (event.type === 'status') {
+        setPhase(event.phase);
+        acceptRunner(event.data?.runner, event.data?.runner_attached === true);
       }
-      if (event.type === 'agent_started') {
-        setPhase('active');
-      }
+      if (event.type === 'runner_connected') acceptRunner(event.data, true);
+      if (event.type === 'agent_started') setPhase('active');
       if (event.type === 'session_error') setError(event.message);
     };
     (async () => {
@@ -102,35 +128,17 @@ export default function Launch() {
     let stopped = false;
     const patPromise = getPat();
 
-    const findRun = async (pat: string): Promise<WorkflowRun | null> => {
-      const runs = await listRuns(pat, repo, { perPage: 12 });
-      const mine = runs.filter(
-        (r) => r.event === 'workflow_dispatch' && r.name === 'Agent Hub Codex Session' && r.head_branch === record?.ref && new Date(r.created_at).getTime() >= createdAt - 60_000,
-      );
-      return mine.length > 0 ? mine[0] : null;
-    };
-
     const tick = async () => {
       try {
         const pat = await patPromise;
         if (!pat) return;
         if (stopped) return;
-        let current = runRef.current;
-        if (!current) {
-          current = await findRun(pat);
-          if (current) {
-            runRef.current = current;
-            setRun(current);
-            mark(0, 'done');
-            mark(1, 'done');
-          }
-        } else {
-          const fresh = await getRun(pat, repo, current.id);
-          if (stopped) return;
-          runRef.current = fresh;
-          setRun(fresh);
-          current = fresh;
-        }
+        const id = exactRunRef.current;
+        if (!id) return; // no branch/name/time heuristic
+        const current = await getRun(pat, repo, id);
+        if (stopped || exactRunRef.current !== id || current.id !== id) return;
+        setRun(current);
+        mark(0,'done'); mark(1,'done');
         if (current && current.status !== 'queued') {
           mark(2, 'done');
           const jobs: Job[] = await listJobsForRun(pat, repo, current.id);
@@ -145,11 +153,6 @@ export default function Launch() {
             const bridgeStep = job.steps.find((s) => s.name.startsWith('Run Agent Hub bridge'));
             if (bridgeStep) mark(6, bridgeStep.status === 'completed' ? (bridgeStep.conclusion === 'success' ? 'done' : 'error') : bridgeStep.status === 'in_progress' ? 'active' : 'pending');
           }
-        }
-        if (phaseRef.current === 'active' && !navigatedRef.current) {
-          navigatedRef.current = true;
-          updateSession(sid, { phase: 'active', runId: current?.id });
-          router.replace({ pathname: `/terminal/${sid}` });
         }
         if (current?.status === 'completed' && phaseRef.current !== 'active' && !navigatedRef.current) {
           const failed = current.conclusion && current.conclusion !== 'success' && current.conclusion !== 'cancelled';
@@ -171,12 +174,12 @@ export default function Launch() {
       void stopped;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sid, repo, createdAt]);
+  }, [sid, repo]);
 
   const openTerminal = () => {
     if (!navigatedRef.current) {
       navigatedRef.current = true;
-      router.replace({ pathname: `/terminal/${sid}` });
+      router.replace({ pathname: record?.displayMode === 'web' ? `/web-ui/${sid}` : `/terminal/${sid}` });
     }
   };
 
@@ -196,6 +199,15 @@ export default function Launch() {
 
         {error ? <Text style={styles.error}>{error}</Text> : null}
 
+        {!exactRunId ? (
+          <Text style={styles.pending}>
+            {record?.dispatchState === 'not_dispatched' || record?.dispatchState === 'prepared'
+              ? (isRTL ? 'لم يتم تأكيد إرسال طلب التشغيل لهذه الجلسة.' : 'No dispatch was confirmed for this session.')
+              : record?.dispatchState === 'uncertain' || record?.dispatchState === 'dispatching'
+                ? (isRTL ? 'نتيجة إرسال الطلب غير مؤكدة. تم حفظ الجلسة؛ لن يُعاد إرسال الطلب تلقائيًا.' : 'Dispatch result is uncertain. The session is saved; it will not retry automatically.')
+                : (isRTL ? 'في انتظار معرف التشغيل المؤكد من المشغّل. لا يمكن تحديد خطوات التشغيل قبل اتصاله.' : 'Waiting for the runner to report this session’s exact run ID. Setup progress is not guessed.')}
+          </Text>
+        ) : null}
         {run ? (
           <Card style={{ marginTop: spacing.lg }}>
             <View style={styles.factRow}>
@@ -203,7 +215,7 @@ export default function Launch() {
               <Text style={styles.mono}>#{run.run_number} · {run.status}</Text>
             </View>
           </Card>
-        ) : (
+        ) : record?.dispatchState === 'not_dispatched' || record?.dispatchState === 'prepared' ? null : (
           <ActivityIndicator color={colors.brand} style={{ marginTop: spacing.lg }} />
         )}
 
@@ -212,6 +224,7 @@ export default function Launch() {
           icon={<TerminalSquare size={18} color={colors.textPrimary}/>}
           variant="secondary"
           onPress={openTerminal}
+          disabled={!exactRunId}
           style={{ marginTop: spacing.xl }}
         />
       </ScrollView>
@@ -251,6 +264,7 @@ const styles = StyleSheet.create({
     fontFamily: theme.fonts.mono,
     fontSize: typeScale.caption,
   },
+  pending: { color: colors.textSecondary, fontSize: typeScale.caption, marginTop: spacing.md, lineHeight: 18 },
   error: {
     color: colors.error,
     fontFamily: theme.fonts.interface,

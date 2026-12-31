@@ -42,8 +42,21 @@ jobs:
           node --experimental-transform-types --test tests/workflow-upgrade.test.mjs
           node tests/terminal-mobile-regression.test.mjs
           node tests/mobile-tool-readiness.test.mjs
-          node tests/agent-registry.test.mjs
-          node tests/agent-library.test.mjs
+          node --test tests/terminal-rtl-browser.test.mjs tests/terminal-touch-browser.test.mjs tests/mobile-terminal-stream.test.mjs tests/session-manager-lifecycle.test.mjs tests/account-scope.test.mjs tests/launch-session-core.test.mjs tests/mobile-install-ux.test.mjs
+          node --test tests/agent-library.test.mjs tests/agent-registry.test.mjs
+      - name: Test upgraded runner geometry and project shell in isolated tmux
+        run: |
+          command -v tmux >/dev/null || (sudo apt-get update -q && sudo apt-get install -y -q tmux)
+          python3 - <<'PYCODE'
+          import base64,json,pathlib,re
+          ts=pathlib.Path('apps/mobile/src/workflow/agent-hub-codex.workflow.ts').read_text()
+          yml=json.loads(re.search(r'export const AGENT_HUB_CODEX_WORKFLOW_YAML = (.+);',ts)[1])
+          m=re.search(r"base64 -d > \"\$HOME/\.agenthub/terminal-geometry\.mjs\" <<'AGENTHUB_B64_EOF'\n([\sA-Za-z0-9+/=]+?)\n\s*AGENTHUB_B64_EOF",yml)
+          assert m,'Missing upgraded geometry module'
+          p=pathlib.Path('runner/bridge/terminal-geometry.mjs'); p.parent.mkdir(parents=True,exist_ok=True)
+          p.write_bytes(base64.b64decode(''.join(m[1].split()),validate=True))
+          PYCODE
+          AGENTHUB_TEST_TMUX="$(command -v tmux)" node --test tests/terminal-geometry.test.mjs
       - name: Prepare official Android SDK
         run: |
           SDK="$RUNNER_TEMP/agenthub-android-sdk"
@@ -84,7 +97,7 @@ jobs:
           test -s artifacts/AgentHub-beta.apk
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs artifacts/AgentHub-beta.apk
           "$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging artifacts/AgentHub-beta.apk > artifacts/badging.txt
-          grep -q "package: name='ai.agenthub.app' versionCode='5' versionName='1.0.5'" artifacts/badging.txt
+          grep -q "package: name='ai.agenthub.app' versionCode='6' versionName='1.0.6'" artifacts/badging.txt
           unzip -tq artifacts/AgentHub-beta.apk
           unzip -Z1 artifacts/AgentHub-beta.apk > /tmp/apk-entries.txt
           grep -q '^lib/arm64-v8a/' /tmp/apk-entries.txt
@@ -129,13 +142,18 @@ jobs:
           set +o pipefail
           yes | "$MANAGER" --sdk_root="$SDK" --licenses >/dev/null
           set -o pipefail
-          "$MANAGER" --sdk_root="$SDK" "platform-tools" "emulator" "platforms;android-34" "system-images;android-34;default;x86_64"
+          "$MANAGER" --sdk_root="$SDK" "platform-tools" "emulator" "platforms;android-34" "build-tools;37.0.0" "system-images;android-34;default;x86_64"
           echo "$SDK/emulator" >> "$GITHUB_PATH"
       - name: Enable documented KVM permissions
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Install test HTML dependencies
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Launch and test actual release APK
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
@@ -150,6 +168,7 @@ jobs:
             adb install -r artifacts/AgentHub-beta.apk
             adb shell pm clear ai.agenthub.app
             python3 scripts/android_beta_smoke.py
+            bash scripts/terminal-android-smoke.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:

@@ -1,20 +1,24 @@
 import React, { useState } from 'react';
 import { View, Text, Pressable, Linking, ScrollView, StyleSheet } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import { ArrowLeft, GitBranch, ShieldCheck, KeyRound } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { getStringAsync } from 'expo-clipboard';
 import { Button, TextField, SectionTitle, Card } from '../src/components/ui';
+import { connectingForLaunch, explicitLaunchAgent } from '../src/catalog/launch-intent';
+import { mobileAgentName } from '../src/catalog/mobile-launch';
 import { useI18n } from '../src/i18n';
 import { colors, spacing, radius, typeScale, theme } from '../src/theme';
 import { GithubError, errorMessage, getUser, type GithubUser } from '../src/services/github';
-import { savePat, saveUser, saveIdentityState } from '../src/services/secure-store';
+import { saveVerifiedAccount, getAccountScope, isAccountCurrent, saveIdentityState } from '../src/services/secure-store';
 import { accessToken, provisionAppUser } from '../src/services/data';
 
 const CREATE_TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new';
 
 export default function Login() {
   const router = useRouter();
+  const params = useLocalSearchParams<{agentId?:string}>();
+  const agentId = explicitLaunchAgent(params.agentId);
   const { t, isRTL } = useI18n();
   const [token, setToken] = useState('');
   const [reveal, setReveal] = useState(false);
@@ -33,15 +37,16 @@ export default function Login() {
     setError('');
     try {
       const user: GithubUser = await getUser(pat);
-      await savePat(pat);
-      await saveUser({
+      await saveVerifiedAccount(pat, {
         login: user.login,
         id: user.id,
         name: user.name,
         avatar_url: user.avatar_url,
         html_url: user.html_url,
       });
-      router.replace({ pathname: '/connecting', params: { login: user.login } });
+      const scope = await getAccountScope();
+      if (!scope || scope.id !== user.id || !isAccountCurrent(scope)) return;
+      router.replace(connectingForLaunch(user.login,agentId));
       // The terminal needs only the PAT; the database needs an identity token.
       // A failure here is recorded and shown, never hidden behind a green badge.
       try {
@@ -51,9 +56,9 @@ export default function Login() {
           ok: result !== 'unavailable',
           detail: result === 'unavailable' ? 'the gateway returned no identity token' : result,
           at: Date.now(),
-        });
+        }, scope);
       } catch (e) {
-        await saveIdentityState({ ok: false, detail: errorMessage(e), at: Date.now() });
+        await saveIdentityState({ ok: false, detail: errorMessage(e), at: Date.now() }, scope);
       }
     } catch (e) {
       if (e instanceof GithubError) {
@@ -78,6 +83,7 @@ export default function Login() {
           <View style={{ flex: 1 }}><Text style={styles.kicker}>GITHUB / ACCESS</Text><Text style={[styles.title, { textAlign: isRTL ? 'right' : 'left' }]}>{t('login_title')}</Text></View>
         </View>
         <Text style={[styles.subtitle, { textAlign: isRTL ? 'right' : 'left' }]}>{isRTL ? 'اربط المستودعات الخاصة بك باستخدام مفتاح الوصول، من غير مشاركة كلمة السر.' : 'Connect your repositories using a personal access token, without sharing your password.'}</Text>
+        {agentId?<Text style={styles.subtitle}>{isRTL?'بعد الربط هنرجع لاختيار مشروع':'After sign-in, choose a project for'} {mobileAgentName(agentId)}</Text>:null}
         <Card style={styles.formCard}>
           <View style={styles.formHeader}><KeyRound size={17} color={colors.textSecondary}/><Text style={styles.formTitle}>{isRTL ? 'مفتاح الوصول' : 'Access token'}</Text></View>
 

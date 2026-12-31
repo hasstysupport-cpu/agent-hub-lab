@@ -4,6 +4,7 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Cloud, CheckCircle2 } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StepList, Button, type StepItem } from '../src/components/ui';
+import { explicitLaunchAgent, projectSetupRoute, loginForLaunch } from '../src/catalog/launch-intent';
 import { useI18n } from '../src/i18n';
 import { colors, spacing, typeScale, theme } from '../src/theme';
 import { listRepos, GithubError } from '../src/services/github';
@@ -12,7 +13,8 @@ import { getSavedWorkspace, workspaceRoute, WorkspaceSetupError } from '../src/s
 
 export default function Connecting() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ login?: string }>();
+  const params = useLocalSearchParams<{ login?: string; agentId?:string }>();
+  const agentId=explicitLaunchAgent(params.agentId);
   const { t, isRTL } = useI18n();
   const [steps, setSteps] = useState<StepItem[]>([
     { label: t('step_validate'), state: 'active' },
@@ -33,7 +35,7 @@ export default function Connecting() {
     ]);
     const pat = await getPat();
     if (!pat) {
-      router.replace('/welcome');
+      if(agentId)router.replace(loginForLaunch(agentId));else router.replace('/welcome');
       return;
     }
     const mark = (index: number, state: StepItem['state']) =>
@@ -47,6 +49,9 @@ export default function Connecting() {
       mark(1, 'done');
       mark(2, 'done');
       mark(3, 'active');
+      // Explicit catalogue-to-project intent resumes selection after sign-in.
+      // Do not divert into provisioning or silently choose a different repository.
+      if(agentId){mark(3,'done');router.replace(projectSetupRoute(agentId));return;}
       // Resolve the account-scoped saved workspace, without creating anything.
       // First sign-in asks for visibility/name; subsequent sign-ins reuse it.
       const profile = await getSavedWorkspace(pat);

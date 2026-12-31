@@ -11,10 +11,13 @@
  * - Terminal data:     WebSocket BINARY frames with a 1-byte tag:
  *     0x01  terminal.input   (client -> runner)   [tag][utf8 bytes]
  *     0x02  terminal.output  (runner -> client)   [tag][seq u32 BE][utf8 bytes]
- *     0x03  terminal.replay  (gateway -> client) [tag][seq u32 BE][utf8 bytes]
- * - Sequence numbers are per-session, monotonically increasing, assigned by the
- *   runner for terminal.output frames. They let the client detect gaps after
- *   reconnects and request a replay window from the gateway ring buffer.
+ *     0x03  terminal.replay  (runner -> gateway -> client) [tag][seq u32 BE][utf8 bytes]
+ * - Sequence numbers are per bridge stream generation, monotonically increasing,
+ *   assigned by the runner. runner.connected carries a stream_id (new bridge
+ *   process = new UUID). session.ready/status expose runner.stream_id and
+ *   session.attach acknowledges that stream_id with its last_seq watermark.
+ *   Reconnecting the same bridge keeps the sequence; a different process has
+ *   a new stream and replay starts at zero. Older peers may omit stream_id.
  */
 
 export const PROTOCOL_VERSION = 1;
@@ -123,8 +126,19 @@ export interface RunnerConnectedPayload {
   mode: 'codex' | 'bash' | 'claude' | 'gemini' | 'copilot' | 'opencode' | 'pi' | 'cline' | 'kilo' | 'qwen' | 'crush' | 'amp' | 'cursor' | 'goose' | 'junie';
   agent: string;
   runner_name?: string;
+  /** Omitted by older bridges and preliminary transport notifications. */
+  stream_id?: string;
+  reattached?: boolean;
+  /** Explicit true only after runner installed its same-PTY tmux shell binding. */
+  project_shell?: boolean;
   cols?: number;
   rows?: number;
+}
+
+export interface SessionAttachPayload {
+  last_seq: number;
+  /** Watermark applies only to this bridge generation; omitted by legacy clients. */
+  stream_id?: string;
 }
 
 export interface DeviceCodePayload {

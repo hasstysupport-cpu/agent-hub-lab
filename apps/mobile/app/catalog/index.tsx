@@ -2,7 +2,8 @@ import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ChevronLeft, Bot, ChevronRight, Monitor, BookOpen } from 'lucide-react-native';
+import { ChevronLeft, Bot, ChevronRight, Monitor, FolderGit2 } from 'lucide-react-native';
+import { catalogSetupRoute, projectSetupRoute } from '../../src/catalog/launch-intent';
 import { ToolDirectory } from '../../src/catalog/ToolDirectory';
 import { useI18n } from '../../src/i18n';
 import { colors, fonts, radius, spacing, typeScale } from '../../src/theme';
@@ -27,14 +28,14 @@ export default function CatalogAgentsScreen() {
             <Text style={[styles.desc, isRTL && styles.rtl]}>{isRTL ? 'استعرض CLI وIDE والخدمات مع توضيح ما جرى اختباره وما لم يتصل بالتشغيل.' : 'Explore CLI, IDE and cloud products with honest execution status and the surfaces that have actually been tested.'}</Text>
           </View>
         </View>
-        <Pressable accessibilityRole="button" onPress={() => router.push('/catalog/agents/codex-cli')} style={[styles.guideButton, isRTL && styles.reverse]}>
-          <BookOpen size={19} color={colors.bg} /><Text style={[styles.guideText, isRTL && styles.rtl]}>{isRTL ? 'ابدأ هنا · دليل التشغيل' : 'Start here · Install & launch guide'}</Text><ChevronRight size={17} color={colors.bg} style={isRTL ? { transform: [{ rotate: '180deg' }] } : undefined} />
+        <Pressable accessibilityRole="button" onPress={() => router.push(projectSetupRoute())} style={[styles.guideButton, isRTL && styles.reverse]}>
+          <FolderGit2 size={19} color={colors.bg} /><Text style={[styles.guideText, isRTL && styles.rtl]}>{isRTL ? 'اختار المشروع أولاً' : 'Choose a project first'}</Text><ChevronRight size={17} color={colors.bg} style={isRTL ? { transform: [{ rotate: '180deg' }] } : undefined} />
         </Pressable>
         <Pressable accessibilityRole="button" onPress={() => router.push('/catalog/environments')} style={[styles.envButton, isRTL && styles.reverse]}>
           <Monitor size={19} color={colors.brand} /><Text style={styles.envText}>{isRTL ? 'دليل بيئات التشغيل' : 'Browse environments'}</Text><ChevronRight size={17} color={colors.textMuted} style={isRTL ? { transform: [{ rotate: '180deg' }] } : undefined} />
         </Pressable>
       </View>
-      <ToolDirectory isRTL={isRTL} onDetails={item => router.push(`/catalog/agents/${item.id}`)} />
+      <ToolDirectory isRTL={isRTL} launchContext="choose-project" onDetails={item=>router.push({pathname:'/catalog/agents/[id]',params:{id:item.id}})} onLaunch={item=>{const route=catalogSetupRoute(item);if(route)router.push(route)}} />
     </ScrollView>
   );
 }
