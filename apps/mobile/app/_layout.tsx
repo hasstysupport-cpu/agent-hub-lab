@@ -98,7 +98,7 @@ function RootNavigator() {
     if (rootish) { router.replace(authed ? '/home' : '/welcome'); return; }
     // Locked local account cannot revisit a previous session through a saved
     // navigation stack or deep link. Login/welcome remain available.
-    if (!authed && !['/welcome','/login'].includes(p)) router.replace('/welcome');
+    if (!authed && !['/welcome','/login','/legal/terms','/legal/privacy'].includes(p)) router.replace('/welcome');
   }, [ready, authed, pathname, router]);
 
   return (
@@ -112,6 +112,7 @@ function RootNavigator() {
       <Stack.Screen name="(tabs)" options={{ animation: 'none' }} />
       <Stack.Screen name="welcome" options={{ animation: 'fade' }} />
       <Stack.Screen name="login" options={{ animation: 'slide_from_right' }} />
+      <Stack.Screen name="legal/[document]" options={{ animation: 'slide_from_right' }} />
       <Stack.Screen name="connecting" options={{ animation: 'slide_from_right' }} />
       <Stack.Screen name="catalog/index" options={{ animation: 'slide_from_right' }} />
       <Stack.Screen name="catalog/agents/[id]" options={{ animation: 'slide_from_right' }} />
@@ -124,6 +125,9 @@ function RootNavigator() {
       <Stack.Screen name="repo/[repo]" options={{ animation: 'slide_from_right' }} />
       <Stack.Screen name="launch/[sessionId]" options={{ animation: 'slide_from_right' }} />
       <Stack.Screen name="auth/[sessionId]" options={{ animation: 'slide_from_right' }} />
+      <Stack.Screen name="desktop-peer" options={{ animation: 'slide_from_right' }} />
+      <Stack.Screen name="web-peer" options={{ animation: 'slide_from_right' }} />
+      <Stack.Screen name="files/[sessionId]" options={{ animation: 'slide_from_right' }} />
       <Stack.Screen name="terminal/[sessionId]" options={{ animation: 'none' }} />
       <Stack.Screen name="session-details/[sessionId]" options={{ animation: 'slide_from_right' }} />
       <Stack.Screen name="changes/[sessionId]" options={{ animation: 'slide_from_right' }} />
