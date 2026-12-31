@@ -1,5 +1,5 @@
 /**
- * Agent Hub 1.0.8 legal disclosure draft, grounded in the current code.
+ * Agent Hub 1.0.9 legal disclosure draft, grounded in the current code.
  * Product owner/legal counsel must approve before public distribution.
  * Keep Arabic and English sections paired when behavior changes.
  */
@@ -15,10 +15,10 @@ export type LegalDocument = {
   sections: readonly PolicySection[];
   links: readonly PolicyLink[];
 };
-export const LEGAL_VERSION = '1.0.8';
+export const LEGAL_VERSION = '1.0.9';
 export const LEGAL_REVIEW_NOTICE: Localized = {
-  en: 'Internal preview, reviewed against the 1.0.8 code on 31 December 2026. The operator, contact channel, applicable law, data retention schedule and this notice still require approval before public release. This is not a certification of legal compliance.',
-  ar: 'معاينة داخلية روجعت وفق كود الإصدار 1.0.8 في 31 ديسمبر 2026. يلزم اعتماد هوية المشغّل ووسيلة التواصل والقانون المطبق وجدول الاحتفاظ بالبيانات وهذه الوثيقة قبل النشر العام. هذه الوثيقة ليست شهادة امتثال قانوني.',
+  en: 'Internal preview, reviewed against the 1.0.9 code on 31 December 2026. The operator, contact channel, applicable law, data retention schedule and this notice still require approval before public release. This is not a certification of legal compliance.',
+  ar: 'معاينة داخلية روجعت وفق كود الإصدار 1.0.9 في 31 ديسمبر 2026. يلزم اعتماد هوية المشغّل ووسيلة التواصل والقانون المطبق وجدول الاحتفاظ بالبيانات وهذه الوثيقة قبل النشر العام. هذه الوثيقة ليست شهادة امتثال قانوني.',
 };
 
 export const LEGAL_DOCUMENTS: Record<LegalDocumentId, LegalDocument> = {
@@ -125,8 +125,8 @@ export const LEGAL_DOCUMENTS: Record<LegalDocumentId, LegalDocument> = {
       {
         title: { en: '5. Agents, files and clipboard', ar: '5. الوكلاء والملفات والحافظة' },
         body: {
-          en: 'A coding agent runs on the selected workspace environment. It can read the files and prompts you give it within that environment and contact its own model or tool providers; those providers’ terms and privacy rules apply. Provider sign-in and API keys are separate from the Agent Hub GitHub connection. Authentication prompts or other secrets may appear in terminal traffic, so protect your credentials and do not paste unrelated secrets into it. Clipboard text is read or written when you request paste or copy. A future file-manager upload is intended to transfer the chosen file to your authorized host/workspace, not a default public file store; this feature is not active in 1.0.8.',
-          ar: 'يعمل وكيل البرمجة في بيئة مساحة العمل المختارة. يمكنه قراءة الملفات والمطالبات التي تقدمها إليه داخل تلك البيئة والاتصال بمزوّدي النماذج أو الأدوات التابعين له؛ وتطبق شروطهم وسياسات خصوصيتهم. تسجيل دخول المزوّد ومفاتيح API منفصلان عن ربط GitHub في Agent Hub. قد تظهر مطالبات المصادقة أو أسرار أخرى في حركة الطرفية، لذا احمِ بيانات اعتمادك ولا تلصق فيها أسرارًا غير ذات صلة. تُقرأ نصوص الحافظة أو تُكتب عند طلب اللصق أو النسخ. يُقصد من رفع الملفات عبر مدير الملفات المستقبلي نقل الملف المختار إلى الجهاز أو مساحة العمل المصرّح بها، لا إلى مخزن عام افتراضي؛ وهذه الميزة غير مفعلة في 1.0.8.',
+          en: 'A coding agent runs on the selected workspace environment. It can read the files and prompts you give it within that environment and contact its own model or tool providers; those providers’ terms and privacy rules apply. Provider sign-in and API keys are separate from the Agent Hub GitHub connection. Authentication prompts or other secrets may appear in terminal traffic, so protect your credentials and do not paste unrelated secrets into it. Clipboard text is read or written when you request paste or copy. A future file-manager upload is intended to transfer the chosen file to your authorized host/workspace, not a default public file store; this feature is not active in 1.0.9.',
+          ar: 'يعمل وكيل البرمجة في بيئة مساحة العمل المختارة. يمكنه قراءة الملفات والمطالبات التي تقدمها إليه داخل تلك البيئة والاتصال بمزوّدي النماذج أو الأدوات التابعين له؛ وتطبق شروطهم وسياسات خصوصيتهم. تسجيل دخول المزوّد ومفاتيح API منفصلان عن ربط GitHub في Agent Hub. قد تظهر مطالبات المصادقة أو أسرار أخرى في حركة الطرفية، لذا احمِ بيانات اعتمادك ولا تلصق فيها أسرارًا غير ذات صلة. تُقرأ نصوص الحافظة أو تُكتب عند طلب اللصق أو النسخ. يُقصد من رفع الملفات عبر مدير الملفات المستقبلي نقل الملف المختار إلى الجهاز أو مساحة العمل المصرّح بها، لا إلى مخزن عام افتراضي؛ وهذه الميزة غير مفعلة في 1.0.9.',
         },
       },
       {
