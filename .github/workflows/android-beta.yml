@@ -1,8 +1,8 @@
-# Isolated candidate validation; free standard GitHub-hosted runner, no artifact upload or deployment.
-name: Agent Hub Android candidate 1.0.10
+# Isolated approved test APK; free standard GitHub-hosted runner, retain only after all verification gates.
+name: Agent Hub Android test package 1.0.10
 on:
   push:
-    branches: [android-candidate-110-2026-12-31]
+    branches: [android-test-download-110-2026-12-31]
 permissions:
   contents: read
 concurrency:
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   apk:
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/android-candidate-110-2026-12-31' }}
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/android-test-download-110-2026-12-31' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:
@@ -137,6 +137,14 @@ jobs:
             adb shell pm clear ai.agenthub.app
             python3 scripts/android_beta_smoke.py
             bash scripts/terminal-android-smoke.sh
+      - name: Retain verified APK for the approved test only
+        if: ${{ success() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: agent-hub-android-test-1.0.10
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 1
       - name: Remove disposable local artifact
         if: always()
         run: rm -rf artifacts
