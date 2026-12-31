@@ -8,18 +8,20 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowLeft, Maximize2, Minimize2, RotateCw, ShieldCheck, Monitor } from 'lucide-react-native';
-import {IsolatedPreview,nativePreviewSupported,requestIsolatedPreview} from '../../src/services/isolated-web-preview';
+import {IsolatedPreview,nativePreviewSupported,requestIsolatedPreview,type NativeSource} from '../../src/services/isolated-web-preview';
 import { Button, Badge, Card } from '../../src/components/ui';
 import { SessionViewportBar } from '../../src/components/SessionViewportBar';
 import { useI18n } from '../../src/i18n';
 import { colors, radius, spacing, typeScale, theme } from '../../src/theme';
 import { useSessionStore } from '../../src/services/session-store';
-import { getGatewayUrl, getSessionCredential } from '../../src/services/secure-store';
+import { getGatewayUrl, getSessionCredential, getAccountScope, isAccountCurrent, subscribeAccountScope } from '../../src/services/secure-store';
+import {requestNativeOpenCode} from '../../src/services/native-open-code-capability';
+import {connectDisplay} from '../../src/services/display-connect-retry';
 import { classifyEmbeddedHttp } from '../../src/services/embedded-display';
 
 type LoadState = 'preparing' | 'loading' | 'live' | 'failed';
 type Failure = 'unsupported' | 'closed' | 'missing' | 'invalid' | 'response' | 'clock' | 'authorization' | 'waiting' | 'timeout' | 'http' | 'network';
-type WebSource = { sid: string; url:string; token: string; expiresAt:number };
+type WebSource = NativeSource & {expiresAt:number;bootstrapExpiresAt?:number};
 
 export default function WebUiScreen() {
   const insets = useSafeAreaInsets();
@@ -42,6 +44,7 @@ export default function WebUiScreen() {
 
   const fail = (reason: Failure, status = 0) => {
     failedRef.current = true;
+    setSource(null);
     setFailure(reason);
     setHttpStatus(status);
     setState('failed');
@@ -49,6 +52,8 @@ export default function WebUiScreen() {
 
   useEffect(() => {
     let active = true;
+    const abort=new AbortController();
+    let unsubscribe: (()=>void)|undefined;
     let expiryTimer:ReturnType<typeof setTimeout>|undefined;
     failedRef.current = false;
     setState('preparing');
@@ -63,22 +68,44 @@ export default function WebUiScreen() {
     }
     (async () => {
       try {
+        const scope=await getAccountScope();
+        if(!active)return;
+        if(!scope){fail('missing');return;}
+        unsubscribe=subscribeAccountScope(next=>{if(!next||next.epoch!==scope.epoch||next.id!==scope.id){abort.abort();setSource(null);fail('authorization')}});
         const [gateway, token] = await Promise.all([getGatewayUrl(), getSessionCredential(sid)]);
         if (!active) return;
         if (!nativePreviewSupported() || !IsolatedPreview) { fail('unsupported'); return; }
         if (!token || !token.trim()) { fail('missing'); return; }
-        const result=await requestIsolatedPreview(gateway,sid,token);
-        if(!active)return;
-        if(result.status!=='ready'){fail(result.status);return;}
-        setSource({...result.source,expiresAt:result.expiresAt});
+        const current={signal:abort.signal,isCurrent:()=>active&&isAccountCurrent(scope)};
+        // Existing Web button, no extra screen. For OpenCode, the gateway is
+        // the trusted enrollment issuer. Unknown legacy agent IDs can ask too;
+        // the server must identify a real native OpenCode session.
+        const direct=(record?.agentId==='opencode'||!record?.agentId)
+          ? await connectDisplay({request:()=>requestNativeOpenCode(gateway,sid,scope.id,token,current),transient:new Set(['waiting','network','timeout']),...current})
+          : {status:'absent'} as const;
+        if(!direct||!current.isCurrent()||abort.signal.aborted)return;
+        const result=direct.status==='absent'
+          ? await connectDisplay({request:()=>requestIsolatedPreview(gateway,sid,token),transient:new Set(['waiting','network','timeout']),...current})
+          : direct;
+        if(!active||!result||!isAccountCurrent(scope))return;
+        if(result.status!=='ready'){fail(result.status==='absent'?'waiting':result.status);return;}
+        setSource({...result.source,expiresAt:result.expiresAt,...('bootstrapExpiresAt' in result?{bootstrapExpiresAt:result.bootstrapExpiresAt}:{})});
         expiryTimer=setTimeout(()=>{if(active)fail('authorization')},Math.max(0,result.expiresAt-Date.now()));
         setState('loading');
       } catch {
-        if (active) fail('missing');
+        if (active&&!abort.signal.aborted) fail('missing');
       }
     })();
-    return () => { active = false;if(expiryTimer)clearTimeout(expiryTimer); };
-  }, [sid, attempt, closed]);
+    return () => { active = false;abort.abort();unsubscribe?.();if(expiryTimer)clearTimeout(expiryTimer); };
+  }, [sid, attempt, closed, record?.agentId]);
+
+  // A pairing code is valid only for its short bootstrap, but after successful
+  // authenticating it must not expire an otherwise authorized session lease.
+  useEffect(()=>{
+    if(!source?.bootstrapExpiresAt||state==='live'||state==='failed')return;
+    const timer=setTimeout(()=>fail('authorization'),Math.max(0,source.bootstrapExpiresAt-Date.now()));
+    return ()=>clearTimeout(timer);
+  },[source,state]);
 
   const reason = failure === 'closed' ? (ar ? 'الجلسة انتهت أو انتهت صلاحيتها.' : 'This session is closed or expired.')
     : failure === 'unsupported' ? (ar ? 'إصدار Android WebView لا يدعم عزل بيانات كل جلسة. الطرفية متاحة.' : 'This Android WebView does not support isolated session profiles. Terminal is available.')
@@ -97,9 +124,10 @@ export default function WebUiScreen() {
     : (ar ? 'جاري الاتصال' : 'Connecting');
 
   // Keep the native source stable across progress, toolbar and viewport updates.
-  const nativeSource = useMemo(() => source?.sid === sid && source.expiresAt>Date.now()
-    ? {url:source.url,token:source.token,sid}
-    : null,[source,sid]);
+  const nativeSource = useMemo(() => {
+    if(source?.sid!==sid||source.expiresAt<=Date.now())return null;
+    const {expiresAt,bootstrapExpiresAt,...native}=source;return native;
+  },[source,sid]);
   const retry = () => {
     setSource(null);
     setState('preparing');
@@ -128,7 +156,7 @@ export default function WebUiScreen() {
       <View style={styles.toolbar}>
         <View style={styles.address}>
           <ShieldCheck size={15} color={colors.accent} />
-          <Text numberOfLines={1} style={styles.addressText}>{source ? label('عرض الجلسة الموثّق', 'Authenticated session view') : label('واجهة الويب', 'Web IDE')}</Text>
+          <Text numberOfLines={1} style={styles.addressText}>{source?.kind==='opencode-native' ? label('واجهة OpenCode الأصلية', 'Original OpenCode interface') : source ? label('عرض الجلسة الموثّق', 'Authenticated session view') : label('واجهة الويب', 'Web IDE')}</Text>
         </View>
         <Pressable accessibilityRole="button" accessibilityLabel={label('إعادة التحميل', 'Reload view')} onPress={retry} style={styles.smallButton}>
           <RotateCw size={19} color={colors.textPrimary} />
@@ -201,5 +229,6 @@ const styles = StyleSheet.create({
   emptyTitle: { color: colors.textPrimary, fontFamily: theme.fonts.interfaceSemiBold, fontSize: typeScale.h3, textAlign: 'center' },
   reason: { color: colors.textSecondary, fontFamily: theme.fonts.interface, fontSize: typeScale.body, lineHeight: 21, marginTop: spacing.sm, textAlign: 'center' },
 });
+
 
 

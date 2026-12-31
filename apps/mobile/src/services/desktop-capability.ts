@@ -5,7 +5,9 @@
  */
 import { isEligibleGraphicalHost, type GraphicalHostPlatform } from '../../../../packages/protocol/src/desktop-host';
 
-export interface DesktopReady {
+import { DESKTOP_PEER_BASE, desktopPeerDocument, parseDesktopPair, permitsDesktopPeerNavigation, type DesktopPair } from './desktop-peer';
+
+export interface DesktopRfbReady {
   status: 'ready';
   sessionId: string;
   protocol: 'rfb';
@@ -19,6 +21,22 @@ export interface DesktopReady {
   width: number;
   height: number;
 }
+/** A distinct, owner-enrolled graphical application peer; no manual URL and no
+ * current Actions runner may supply this capability. The gateway must only
+ * issue it after owner consent and verified OS window-scoped capture/control. */
+export interface DesktopPeerReady {
+  status:'ready';
+  sessionId:string;
+  protocol:'webrtc';
+  hostPlatform:GraphicalHostPlatform;
+  hostProvider:'authorized-self-hosted';
+  origin:string;
+  pair:DesktopPair;
+  expiresAt:number;
+  width:number;
+  height:number;
+}
+export type DesktopReady = DesktopRfbReady | DesktopPeerReady;
 export type DesktopUnavailable = { status: 'unsupported' | 'starting' | 'closed' | 'denied' | 'unreachable'; reason: string };
 export type DesktopCapability = DesktopReady | DesktopUnavailable;
 const unavailable = (status: DesktopUnavailable['status'], reason: string): DesktopUnavailable => ({status, reason});
@@ -46,13 +64,39 @@ export function decodeDesktopCapability(gateway: string, sid: string, raw: unkno
   if (!origin || !validDesktopSid(sid)) return unavailable('denied', 'Invalid secure gateway or session ID.');
   if (!raw || typeof raw !== 'object') return unavailable('denied', 'Invalid desktop capability response.');
   const value = raw as Record<string, unknown>;
-  if (value.schema !== 1 || value.session_id !== sid) return unavailable('denied', 'Desktop capability is not valid for this session.');
+  if ((value.schema !== 1 && value.schema !== 2) || value.session_id !== sid) return unavailable('denied', 'Desktop capability is not valid for this session.');
   if (value.status === 'unsupported') return unavailable('unsupported', 'The authorized desktop backend is not available.');
   if (value.status === 'starting') return unavailable('starting', 'Desktop backend is still starting.');
   if (value.status === 'closed') return unavailable('closed', 'Desktop session is closed.');
-  if (value.status !== 'ready' || value.protocol !== 'rfb') return unavailable('denied', 'Desktop display protocol is not authorized.');
+  if (value.status !== 'ready' || !((value.schema === 1 && value.protocol === 'rfb') || (value.schema === 2 && value.protocol === 'webrtc'))) return unavailable('denied', 'Desktop display protocol is not authorized.');
   const host = {provider:value.host_provider,platform:value.host_platform};
   if (!isEligibleGraphicalHost(host)) return unavailable('unsupported', 'Desktop requires a verified, enrolled non-Linux graphical host.');
+  if (value.schema === 2) {
+    // No URL supplied by a runner or a remote peer. The trusted gateway can
+    // expose its own dedicated signal route after host enrollment is implemented.
+    if (value.scope !== 'application-window' || value.signal_path !== '/signal' ||
+        value.viewer_url !== undefined || value.signal_url !== undefined ||
+        value.target_host !== undefined || value.target_port !== undefined ||
+        value.viewer_path !== undefined || value.ws_path !== undefined)
+      return unavailable('denied', 'Untrusted desktop peer target.');
+    const ws = new URL(origin); ws.protocol = 'wss:'; ws.pathname = '/signal';
+    const pair = typeof value.viewer_token === 'string' ? parseDesktopPair(ws.toString(), value.viewer_token, now) : null;
+    const proof = value.evidence as Record<string, unknown> | undefined;
+    const width = value.width, height = value.height;
+    if (!pair || pair.room !== value.room || pair.expiresAt !== value.expires_at ||
+        pair.expiresAt > now + 10 * 60_000)
+      return unavailable('denied', 'Invalid owner-bound viewer authorization.');
+    if (!Number.isInteger(width) || !Number.isInteger(height) ||
+        typeof width !== 'number' || typeof height !== 'number' ||
+        width < 320 || height < 200 || width > 4096 || height > 2160 ||
+        width * height > 8_847_360)
+      return unavailable('denied', 'Invalid or unsupported window dimensions.');
+    if (!proof || proof.native_window_verified !== true || proof.owner_consent_active !== true ||
+        proof.window_scoped_control_verified !== true || proof.framebuffer_verified !== true ||
+        proof.pointer_round_trip_verified !== true || proof.keyboard_round_trip_verified !== true)
+      return unavailable('starting', 'Waiting for an authorized native application window.');
+    return {status:'ready',sessionId:sid,protocol:'webrtc',hostProvider:host.provider,hostPlatform:host.platform,origin,pair,expiresAt:pair.expiresAt,width,height};
+  }
   const path = `/desktop/${sid}/`;
   if (value.viewer_path !== path || value.ws_path !== `${path}ws` || value.viewer_url !== undefined || value.target_host !== undefined || value.target_port !== undefined) return unavailable('denied', 'Desktop target is not the fixed authenticated session route.');
   const expiry = value.expires_at;
@@ -67,7 +111,7 @@ export function decodeDesktopCapability(gateway: string, sid: string, raw: unkno
   return {status:'ready',sessionId:sid,protocol:'rfb',hostProvider:host.provider,hostPlatform:host.platform,origin,viewerPath:path,wsPath:path+'ws',viewerToken:value.viewer_token,expiresAt:expiry,width,height};
 }
 
-export function desktopViewerSource(ready: DesktopReady, now = Date.now()): {uri:string;headers:{Authorization:string}} | null {
+export function desktopViewerSource(ready: DesktopRfbReady, now = Date.now()): {uri:string;headers:{Authorization:string}} | null {
   if (!isEligibleGraphicalHost({provider:ready.hostProvider,platform:ready.hostPlatform})) return null;
   if (ready.expiresAt <= now || ready.expiresAt > now + 10 * 60_000 || typeof ready.viewerToken !== 'string' || ready.viewerToken.length < 16 || ready.viewerToken.length > 8192 || /[\s\u0000-\u001f]/.test(ready.viewerToken)) return null;
   const origin = desktopGateway(ready.origin);
@@ -78,7 +122,7 @@ export function desktopViewerSource(ready: DesktopReady, now = Date.now()): {uri
 /** Only the trusted in-session viewer document is allowed as top-level navigation.
  * The server must still authorize and secure every individual asset/WS request.
  */
-export function permitsDesktopNavigation(ready: DesktopReady, candidate: string): boolean {
+export function permitsDesktopNavigation(ready: DesktopRfbReady, candidate: string): boolean {
   try {
     const parsed=new URL(candidate);
     return parsed.protocol==='https:' && !parsed.username && !parsed.password && !parsed.search && parsed.origin===ready.origin &&
@@ -86,6 +130,20 @@ export function permitsDesktopNavigation(ready: DesktopReady, candidate: string)
   } catch { return false; }
 }
 
+export function desktopSessionViewerSource(ready: DesktopReady, ar=false, now=Date.now()): {uri:string;headers:{Authorization:string}} | {html:string;baseUrl:string} | null {
+  if (ready.protocol === 'rfb') return desktopViewerSource(ready, now);
+  const origin=desktopGateway(ready.origin);
+  if (!origin || !isEligibleGraphicalHost({provider:ready.hostProvider,platform:ready.hostPlatform}) ||
+      !validDesktopSid(ready.sessionId) || ready.expiresAt<=now || ready.expiresAt>now+10*60_000) return null;
+  const ws=new URL(origin);ws.protocol='wss:';ws.pathname='/signal';
+  const pair=parseDesktopPair(ws.toString(),ready.pair.token,now);
+  if(!pair||pair.endpoint!==ready.pair.endpoint||pair.room!==ready.pair.room||
+      pair.nonce!==ready.pair.nonce||pair.expiresAt!==ready.expiresAt)return null;
+  try { return {html:desktopPeerDocument(pair,ar),baseUrl:DESKTOP_PEER_BASE}; } catch { return null; }
+}
+export function permitsDesktopSessionNavigation(ready:DesktopReady,url:string):boolean {
+  return ready.protocol==='rfb'?permitsDesktopNavigation(ready,url):permitsDesktopPeerNavigation(url);
+}
 export type DesktopViewerEvent = 'connecting' | 'connected' | 'disconnected' | 'denied' | 'error';
 export function desktopViewerEvent(sid: string, text: string): DesktopViewerEvent | null {
   if (!validDesktopSid(sid) || text.length>1024) return null;

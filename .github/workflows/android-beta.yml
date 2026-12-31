@@ -1,8 +1,8 @@
 # Free standard GitHub-hosted runners; no long-lived runner, secrets, or deployment.
-name: Agent Hub Android beta
+name: Agent Hub Android internal QA (no package delivery)
 on:
   push:
-    branches: [android-beta-build-109-2026-12-31]
+    branches: [android-internal-qa-109-2026-12-31]
     paths:
       - 'apps/mobile/**'
       - 'packages/**'
@@ -12,16 +12,15 @@ on:
       - 'tests/**'
       - 'scripts/**'
       - '.github/workflows/android-beta.yml'
-  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: android-beta-${{ github.ref }}
+  group: android-internal-qa-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   apk:
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -43,6 +42,8 @@ jobs:
           npm --prefix apps/mobile ci --ignore-scripts --no-audit --no-fund
           npm --prefix apps/mobile run typecheck
           node --experimental-transform-types --test tests/workflow-upgrade.test.mjs
+          node --experimental-strip-types --test tests/native-open-code-capability.test.mjs tests/native-open-code-link.test.mjs tests/native-openhands-link.test.mjs tests/display-connect-retry.test.mjs
+          node tests/desktop-existing-route.test.mjs
           node tests/terminal-mobile-regression.test.mjs
           node tests/mobile-tool-readiness.test.mjs
           node --experimental-transform-types --test tests/mobile-legal-disclosures.test.mjs tests/desktop-peer-policy.test.mjs tests/web-peer-policy.test.mjs tests/workspace-file-capability.test.mjs
@@ -89,7 +90,9 @@ jobs:
           CI: '1'
           EXPO_NO_TELEMETRY: '1'
         run: npx --no-install expo prebuild --platform android --no-install
-      - name: Build signed release APK for Android ARM64 and x86_64 emulator
+      - name: Prepare separate release instrumentation APK
+        run: bash scripts/android-internal-profile-fixture.sh
+      - name: Compile actual release and separate instrumentation APK (internal x86_64 only)
         working-directory: apps/mobile/android
         env:
           CI: '1'
@@ -97,72 +100,27 @@ jobs:
           CMAKE_BUILD_PARALLEL_LEVEL: '2'
         run: |
           chmod +x ./gradlew
-          ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a,x86_64 --no-daemon --max-workers=2 --no-parallel -Pkotlin.compiler.execution.strategy=in-process '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8'
-      - name: Verify exact release package
+          ./gradlew assembleRelease assembleReleaseAndroidTest -PreactNativeArchitectures=x86_64 --no-daemon --max-workers=2 --no-parallel -Pkotlin.compiler.execution.strategy=in-process '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8'
+      - name: Verify local signed release package (not uploaded)
         run: |
-          mkdir -p artifacts
-          cp apps/mobile/android/app/build/outputs/apk/release/app-release.apk artifacts/AgentHub-beta.apk
-          test -s artifacts/AgentHub-beta.apk
-          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs artifacts/AgentHub-beta.apk
-          "$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging artifacts/AgentHub-beta.apk > artifacts/badging.txt
-          grep -q "package: name='ai.agenthub.app' versionCode='9' versionName='1.0.9'" artifacts/badging.txt
-          unzip -tq artifacts/AgentHub-beta.apk
-          unzip -Z1 artifacts/AgentHub-beta.apk > /tmp/apk-entries.txt
-          grep -q '^lib/arm64-v8a/' /tmp/apk-entries.txt
-          grep -q '^lib/x86_64/' /tmp/apk-entries.txt
-          (cd artifacts && sha256sum AgentHub-beta.apk > SHA256SUMS.txt)
-          du -h artifacts/AgentHub-beta.apk
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: agent-hub-android-beta
-          path: artifacts/
-          if-no-files-found: error
-          retention-days: 3
-  emulator:
-    needs: apk
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: agent-hub-android-beta
-          path: artifacts
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
-        with:
-          distribution: temurin
-          java-version: '21'
-      - name: Install official SDK tools for emulator
+          APK=apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$APK"
+          "$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging "$APK" | grep "package: name='ai.agenthub.app' versionCode='9' versionName='1.0.9'"
+          unzip -tq "$APK"
+          unzip -Z1 "$APK" | grep '^lib/x86_64/' > /tmp/agenthub-apk-native.txt
+          sha256sum "$APK"
+      - name: Install emulator SDK on the same disposable runner
         run: |
-          SDK="$RUNNER_TEMP/agenthub-android-sdk"
-          mkdir -p "$SDK/cmdline-tools" "$RUNNER_TEMP/agenthub-sdk-tools"
-          curl -fL --retry 2 https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip -o "$RUNNER_TEMP/agenthub-sdk-tools.zip"
-          echo "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583  $RUNNER_TEMP/agenthub-sdk-tools.zip" | sha256sum -c -
-          unzip -q "$RUNNER_TEMP/agenthub-sdk-tools.zip" -d "$RUNNER_TEMP/agenthub-sdk-tools"
-          mv "$RUNNER_TEMP/agenthub-sdk-tools/cmdline-tools" "$SDK/cmdline-tools/latest"
-          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
-          echo "$SDK/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
-          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
-          MANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
-          set +o pipefail
-          yes | "$MANAGER" --sdk_root="$SDK" --licenses >/dev/null
-          set -o pipefail
-          "$MANAGER" --sdk_root="$SDK" "platform-tools" "emulator" "platforms;android-34" "build-tools;37.0.0" "system-images;android-34;default;x86_64"
-          echo "$SDK/emulator" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "emulator" "platforms;android-34" "system-images;android-34;default;x86_64"
+          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          df -h /; free -m
       - name: Enable documented KVM permissions
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Install test HTML dependencies
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with:
-          node-version: 24
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Launch and test actual release APK
+      - name: Test signed release and isolated Android profile on actual emulator
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 34
@@ -172,15 +130,15 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           script: |
-            (cd artifacts && sha256sum -c SHA256SUMS.txt)
-            adb install -r artifacts/AgentHub-beta.apk
+            adb install -r apps/mobile/android/app/build/outputs/apk/release/app-release.apk
             adb shell pm clear ai.agenthub.app
             python3 scripts/android_beta_smoke.py
+            python3 scripts/android-internal-display-guard.py
             bash scripts/terminal-android-smoke.sh
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+            adb install -r apps/mobile/android/app/build/outputs/apk/androidTest/release/app-release-androidTest.apk
+            adb shell am instrument -w -r ai.agenthub.app.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/agenthub-profile-instrumentation.txt
+            grep -Eq 'OK \([0-9]+ tests?\)' /tmp/agenthub-profile-instrumentation.txt
+            ! grep -Eq 'FAILURES|INSTRUMENTATION_FAILED' /tmp/agenthub-profile-instrumentation.txt
+      - name: Remove disposable local APK and test signing resources
         if: always()
-        with:
-          name: agent-hub-android-ui-evidence
-          path: shots/
-          if-no-files-found: warn
-          retention-days: 3
+        run: rm -rf apps/mobile/android/app/build/outputs/apk shots

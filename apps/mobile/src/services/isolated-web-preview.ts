@@ -4,7 +4,8 @@ import {NativeModules,Platform,UIManager,requireNativeComponent,type ViewProps} 
 import type {NativeSyntheticEvent} from 'react-native';
 import {embeddedDisplayTarget,validDisplaySessionId} from './embedded-display';
 import {parsePreviewCapability} from './preview-capability';
-type NativeSource={url:string;token:string;sid:string};
+import type {DirectNativeSource} from './native-open-code-capability';
+export type NativeSource={url:string;token:string;sid:string;kind?:'gateway'}|DirectNativeSource;
 type NativeState={state:'loading'|'loaded'|'blocked'|'denied'|'unsupported'|'httpError'|'networkError';status:number;progress:number};
 type NativeProps=ViewProps & {source:NativeSource;onPreviewState:(event:NativeSyntheticEvent<NativeState>)=>void};
 export function nativePreviewSupported():boolean{
@@ -35,4 +36,5 @@ export async function isolatedGatewayEnabled(gateway:string):Promise<boolean>{
  const res=await fetch(u.origin+'/health',{redirect:'error',cache:'no-store'});if(!res.ok||res.redirected)return false;
  const data=await res.json();return data?.isolated_web_preview===true;}catch{return false}
 }
+
 

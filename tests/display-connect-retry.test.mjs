@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {connectDisplay} from '../apps/mobile/src/services/display-connect-retry.ts';
+const ready={status:'ready',grant:'fresh'}, waiting={status:'waiting'}, starting={status:'starting'};
+const run=async(values,transient,newOptions={})=>{let count=0;const result=await connectDisplay({request:async()=>values[Math.min(count++,values.length-1)],transient:new Set(transient),signal:new AbortController().signal,isCurrent:()=>true,sleep:async()=>{},...newOptions});return {result,count}};
+test('web 503 readiness transitions to fresh capability automatically',async()=>assert.deepEqual(await run([waiting,waiting,ready],['waiting','network','timeout']),{result:ready,count:3}));
+test('desktop startup transitions to fresh capability automatically',async()=>assert.deepEqual(await run([starting,ready],['starting','unreachable']),{result:ready,count:2}));
+test('authorization and unsupported responses are terminal',async()=>{for(const status of ['authorization','denied','unsupported','closed','invalid'])assert.deepEqual(await run([{status},ready],['waiting','starting']),{result:{status},count:1})});
+test('retries bounded when runner never responds with readiness',async()=>assert.deepEqual(await run([waiting],['waiting']),{result:waiting,count:4}));
+test('account change while request is in flight discards even ready result',async()=>{let current=true;assert.equal(await connectDisplay({request:async()=>{current=false;return ready},transient:new Set(['waiting']),signal:new AbortController().signal,isCurrent:()=>current}),null)});
+test('screen cancellation aborts retry delay and blocks next request',async()=>{const controller=new AbortController();let n=0;assert.equal(await connectDisplay({request:async()=>{n++;return waiting},transient:new Set(['waiting']),signal:controller.signal,isCurrent:()=>true,sleep:async()=>{controller.abort()}}),null);assert.equal(n,1)});

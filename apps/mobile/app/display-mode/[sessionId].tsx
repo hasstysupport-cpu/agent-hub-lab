@@ -105,28 +105,6 @@ export default function DisplayModeScreen() {
         </View>
         <Text style={[styles.reason, ar && styles.textRight]}>{label('بدّل العرض من غير ما تبدأ Runner جديد. اختار الشاشة المناسبة للوكيل اللي شغّلته.', 'Switch display without starting another runner. Choose the surface appropriate to your running agent.')}</Text>
       </Card>
-      <Card style={styles.modeCard}>
-        <View style={[styles.modeHead, ar && styles.rtl]}>
-          <View style={styles.modeIcon}><Monitor size={22} color={colors.accent}/></View>
-          <View style={{flex:1,minWidth:0}}>
-            <Text style={[styles.modeTitle, ar && styles.textRight]}>{label('Desktop Peer · تجريبي','Desktop Peer · experimental')}</Text>
-            <Text style={[styles.kicker, ar && styles.textRight]}>{label('جهاز مصرح به فقط','AUTHORIZED HOST ONLY')}</Text>
-          </View>
-        </View>
-        <Text style={[styles.reason, ar && styles.textRight]}>{label('اتصل بنافذة وكيل على جهاز تملكه باستخدام WebRTC وكود مشاهدة مؤقت؛ لا يستخدم مشغّل هذه الجلسة أو GitHub Actions.','Pair with an agent application window on your own authorized host over WebRTC. This does not use this session runner or GitHub Actions.')}</Text>
-        <Button title={label('اتصال مستقل','Independent connection')} variant="secondary" onPress={()=>router.push('/desktop-peer')} style={{marginTop:spacing.sm}}/>
-      </Card>
-      <Card style={styles.modeCard}>
-        <View style={[styles.modeHead, ar && styles.rtl]}>
-          <View style={styles.modeIcon}><Monitor size={22} color={colors.accent}/></View>
-          <View style={{flex:1,minWidth:0}}>
-            <Text style={[styles.modeTitle, ar && styles.textRight]}>{label('Web Peer · تجريبي','Web Peer · experimental')}</Text>
-            <Text style={[styles.kicker, ar && styles.textRight]}>{label('مضيف مصرح به فقط','AUTHORIZED HOST ONLY')}</Text>
-          </View>
-        </View>
-        <Text style={[styles.reason, ar && styles.textRight]}>{label('عرض صفحة OpenCode الأصلية من مضيف مستقل مصرح به، باستخدام كود مشاهدة مؤقت. لا يعمل تلقائياً مع هذه الجلسة.','View the original OpenCode page from a separate authorized host using a short-lived viewer ticket. It does not automatically connect to this session.')}</Text>
-        <Button title={label('اتصال ويب مستقل','Independent web connection')} variant="secondary" onPress={()=>router.push('/web-peer')} style={{marginTop:spacing.sm}}/>
-      </Card>
       {!validSid && <Text style={styles.reason}>{label('رقم الجلسة غير صالح.', 'Invalid session ID.')}</Text>}
       {finished && <Text style={styles.reason}>{label('الجلسة انتهت. سجل الأحداث والمراقبة متاحين عند وجود بيانات.', 'This session has ended. Timeline and monitor can still show saved records.')}</Text>}
 
