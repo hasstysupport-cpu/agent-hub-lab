@@ -113,7 +113,7 @@ export const AGENT_CATALOG: AgentCatalogItem[] = [
     status: 'candidate',
     registryAgentId: 'copilot',
     requiresAccount: true,
-    limitations: ['Organization policy can block CLI use on an account.', 'Subscription required.'],
+    limitations: ['Organization policy can block CLI use on an account.', 'Eligible Free accounts have limited CLI credits; paid plans and usage limits vary.'],
     sources: ['https://docs.github.com/en/copilot/get-started/cli-quickstart'],
   },
   {
@@ -131,7 +131,7 @@ export const AGENT_CATALOG: AgentCatalogItem[] = [
     status: 'verified',
     registryAgentId: 'opencode',
     requiresAccount: false,
-    limitations: ['Native terminal and local web startup tested. Provider inference is not guaranteed. A provider free-quota error means the model service is rate-limiting requests, not an Agent Hub installation failure. Wait for the provider allowance to reset or choose another eligible provider/model yourself; no automatic paid fallback. Embedded web requires an isolated HTTPS origin.'],
+    limitations: ['Native terminal 1.19.6 and legacy Web startup tested; separate native OpenCode 2.7.0 local one-use pairing rendered in Chromium and rejected replay. No direct enrolled remote host or Android login/inference verified. A provider free-quota error means the model service is rate-limiting requests, not an Agent Hub installation failure. Wait for the provider allowance to reset or choose another eligible provider/model yourself; no automatic paid fallback. Embedded web requires an isolated HTTPS origin.'],
     sources: ['https://opencode.ai/docs/', 'https://opencode.ai/docs/console/models/', 'https://opencode.ai/docs/providers/'],
   },
   {
@@ -303,16 +303,16 @@ export const AGENT_CATALOG: AgentCatalogItem[] = [
     ...DOC('https://docs.openhands.dev/'),
     officialRepository: 'https://github.com/OpenHands/OpenHands',
     logo: mark('openhands', 'https://openhands.dev/assets/webflow/brand/openhands-logo-mobile-mono.svg', 'official-website-asset'),
-    surfaces: ['cli', 'web-app', 'api', 'agent-platform'],
-    runtimes: ['github-hosted-runner', 'self-hosted', 'external-cloud'],
+    surfaces: ['cli', 'web-app', 'desktop-app', 'api', 'agent-platform'],
+    runtimes: ['self-hosted', 'external-cloud', 'catalog-only'],
     status: 'candidate',
     registryAgentId: 'openhands',
     requiresAccount: false,
     limitations: [
       'Not a single binary: the CLI needs Python and uv, and its default sandbox needs Docker.',
-      'The vendor marks the CLI as no longer actively maintained; Agent Canvas is the maintained route.',
+      'The vendor marks the CLI as no longer actively maintained; Agent Canvas is the maintained route. Canvas 1.60.0 local Web/Agent Server 1.73.1/Automation 2.4.0 startup tested, and native HTTPS one-use pairing API rejected replay. No Android pairing, authorized remote host, provider inference or desktop UI tested.',
     ],
-    sources: ['https://docs.openhands.dev/openhands/usage/cli/installation'],
+    sources: ['https://docs.openhands.dev/openhands/usage/cli/installation', 'https://docs.openhands.dev/openhands/usage/agent-canvas/setup', 'https://docs.openhands.dev/openhands/usage/agent-canvas/mobile-access'],
   },
   {
     id: 'open-interpreter',

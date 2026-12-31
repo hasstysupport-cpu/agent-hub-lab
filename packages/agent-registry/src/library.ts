@@ -320,8 +320,9 @@ const CORE_LIBRARY = {
     id: 'claude',
     lifecycle: 'documented',
     lastVerifiedAt: '2026-12-09',
-    lifecycleNote: 'Package and declared binary checked against the npm registry, and the vendor docs read. Nothing installed or run in Agent Hub.',
+    lifecycleNote: 'Official docs reviewed; experimental mobile native startup tested separately on Linux (native welcome then local DNS failure). No provider authentication or inference tested; registry authenticated display modes remain unverified.',
     testLog: [
+      {at:'2026-12-31',kind:'smoke',result:'passed',environment:'linux-local',agentVersion:'2.1.358',evidence:'Actual isolated startup: native welcome then local DNS failure; no model calls or authenticated session.'},
       {
         at: '2026-12-09',
         kind: 'documentation-review',
@@ -359,8 +360,9 @@ const CORE_LIBRARY = {
     id: 'gemini',
     lifecycle: 'documented',
     lastVerifiedAt: '2026-12-09',
-    lifecycleNote: 'Package and declared binary checked against the npm registry, and the vendor requirements read. Nothing installed or run.',
+    lifecycleNote: 'Official docs reviewed; experimental mobile native startup tested separately on Linux (native folder trust and sign-in prompt). No provider authentication or inference tested; registry authenticated display modes remain unverified.',
     testLog: [
+      {at:'2026-12-31',kind:'smoke',result:'passed',environment:'linux-local',agentVersion:'0.74.1',evidence:'Actual isolated startup: native folder trust and sign-in prompt; no model calls or authenticated session.'},
       {
         at: '2026-12-09',
         kind: 'documentation-review',
@@ -399,8 +401,9 @@ const CORE_LIBRARY = {
     id: 'copilot',
     lifecycle: 'documented',
     lastVerifiedAt: '2026-12-09',
-    lifecycleNote: 'Package and vendor install docs checked. Nothing installed or run.',
+    lifecycleNote: 'Official docs reviewed; experimental mobile native startup tested separately on Linux (native terminal trust prompt). No provider authentication or inference tested; registry authenticated display modes remain unverified.',
     testLog: [
+      {at:'2026-12-31',kind:'smoke',result:'passed',environment:'linux-local',agentVersion:'1.0.129',evidence:'Actual isolated startup: native terminal trust prompt; no model calls or authenticated session.'},
       {
         at: '2026-12-09',
         kind: 'documentation-review',
@@ -509,8 +512,9 @@ const CORE_LIBRARY = {
     id: 'cline',
     lifecycle: 'documented',
     lastVerifiedAt: '2026-12-09',
-    lifecycleNote: 'Package and vendor docs checked. Nothing installed or run.',
+    lifecycleNote: 'Official docs reviewed; experimental mobile native startup tested separately on Linux (native terminal workspace trust prompt). No provider authentication or inference tested; registry authenticated display modes remain unverified.',
     testLog: [
+      {at:'2026-12-31',kind:'smoke',result:'passed',environment:'linux-local',agentVersion:'3.0.77',evidence:'Actual isolated startup: native terminal workspace trust prompt; no model calls or authenticated session.'},
       {
         at: '2026-12-09',
         kind: 'documentation-review',
@@ -661,7 +665,7 @@ const CORE_LIBRARY = {
     lifecycle: 'documented',
     lastVerifiedAt: '2026-12-09',
     lifecycleNote:
-      'Official docs read on 2026-12-09. Nothing installed or run in Agent Hub. Its architecture is not a single binary: there is a legacy CLI and a maintained Agent Canvas + Agent Server stack, and both need a Python or container runtime.',
+      'Legacy CLI remains documented-only. Separate maintained Agent Canvas 1.60.0 native local Web startup, Agent Server 1.73.1, Automation 2.4.0, and one-use public-mode pairing API/replay rejection were observed. No authorized mobile host, provider sign-in, inference or desktop proof; no launch mode added.',
     testLog: [
       {
         at: '2026-12-09',
@@ -721,7 +725,7 @@ const CORE_LIBRARY = {
       acp: true,
       headless: true,
       note:
-        'The legacy CLI has all five: `openhands` TUI, `openhands web`, `openhands serve`, `openhands acp`, `openhands --headless`. The maintained route is Agent Canvas in a browser over an Agent Server REST/WebSocket API. Neither has been run here, so the app may not offer any of them yet.',
+        'The legacy CLI has all five: `openhands` TUI, `openhands web`, `openhands serve`, `openhands acp`, `openhands --headless`. The maintained route is Agent Canvas in a browser over an Agent Server REST/WebSocket API. The legacy CLI has not run here. The separate Canvas Web stack has been exercised locally, but no authorized mobile host or full revocation path is verified, so no route may be offered yet.',
     },
     resume: {
       supported: true,

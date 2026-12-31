@@ -87,7 +87,12 @@ public final class AgentHubPreviewPackage implements ReactPackage {
  }
  static final class Preview extends FrameLayout{
   final ThemedReactContext context; WebView web;
-  String profile,origin,prefix;
+  String profile,origin,prefix,pairPath;
+  boolean direct=false;
+  private final java.util.concurrent.atomic.AtomicBoolean pairRequestUsed=new java.util.concurrent.atomic.AtomicBoolean(false);
+  boolean pairPageStarted=false,directAuthenticated=false;
+  int documentEpoch=0;
+  private final java.util.concurrent.atomic.AtomicBoolean pairExchangeUsed=new java.util.concurrent.atomic.AtomicBoolean(false);
   boolean failed=false,loaded=false,disposed=false;
   Preview(ThemedReactContext c){super(c);context=c;setBackgroundColor(Color.TRANSPARENT);}
   // Fabric lays out the managed FrameLayout, but its WebView is an internally
@@ -108,21 +113,57 @@ public final class AgentHubPreviewPackage implements ReactPackage {
    if(dispatch!=null)dispatch.dispatchEvent(new PreviewEvent(UIManagerHelper.getSurfaceId(context),getId(),m));
   }
   boolean sameOrigin(Uri u){try{return origin!=null&&"https".equals(u.getScheme())&&u.getUserInfo()==null&&origin.equals("https://"+u.getAuthority());}catch(Exception e){return false;}}
+  boolean pairRoute(Uri u){String p=u.getPath();return p!=null&&(p.equals("/auth/connect")||p.startsWith("/auth/connect/"));}
+  boolean exactPair(Uri u){return sameOrigin(u)&&pairPath!=null&&pairPath.equals(u.getEncodedPath())&&u.getQuery()==null&&u.getFragment()==null;}
   boolean navigation(Uri u){
    if(!sameOrigin(u)||u.getPath()==null)return false;String p=u.getPath();
+   if(direct)return !pairRoute(u);
    // After the exact session bootstrap, the real app is rooted at '/'. The
    // profile cookie is web-only; deny navigation to gateway control routes.
    if(p.startsWith("/web/"))return p.equals(prefix.substring(0,prefix.length()-1))||p.startsWith(prefix);
    return !p.equals("/health")&&!p.matches("^/(auth/github|[.]well-known|api/sessions|ws/client|ws/runner)(/.*)?$");
   }
+  // Observe status only, never read provider data, cookies, headers or tokens.
+  // OpenCode v2's real frontend makes a same-path fetch after the
+  // initial redirect, stores its own auth, then makes protected /api/ calls.
+  // An unauthenticated fetch from another client is correctly rejected.
+  void directReadinessScript(){
+   if(!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))throw new IllegalStateException("document script unavailable");
+   // pairPath has already passed a restrictive ASCII path regex.
+   String script="(()=>{if(window!==window.top)return;let paired=false,api=false,denied=false;"+
+    "Object.defineProperty(window,'__agentHubNativeReady',{get:()=>denied?-1:api?(paired?2:1):0,configurable:false});"+
+    "const original=window.fetch;window.fetch=function(...args){return original.apply(this,args).then(r=>{try{const u=new URL(r.url);"+
+    "if(u.origin===location.origin){if(u.pathname==='"+pairPath+"'){if(r.ok)paired=true;else if(r.status===401||r.status===403)denied=true;}"+
+    "if(u.pathname.startsWith('/api/')&&r.ok)api=true;}}catch(_){}return r;});};})();";
+   WebViewCompat.addDocumentStartJavaScript(web,script,Collections.singleton(origin));
+  }
+  void probeDirectReady(WebView v,int epoch,int remaining){
+   if(disposed||failed||web!=v||documentEpoch!=epoch)return;
+   try{v.evaluateJavascript("typeof window.__agentHubNativeReady==='number'?window.__agentHubNativeReady:0",value->{
+     if(disposed||failed||web!=v||documentEpoch!=epoch)return;
+     if("-1".equals(value)){failed=true;event("denied",0,0);return;}
+     if("2".equals(value)||(directAuthenticated&&"1".equals(value))){directAuthenticated=true;event("loaded",0,100);return;}
+     if(remaining<=0){failed=true;event("networkError",0,0);return;}
+     postDelayed(()->probeDirectReady(v,epoch,remaining-1),400);
+    });
+   }catch(Throwable ignored){failed=true;event("networkError",0,0);}
+  }
   void start(ReadableMap source){
    if(loaded||disposed)return;loaded=true;
    if(!supported()){post(()->event("unsupported",0,0));return;}
-   String url,token,sid;
-   try{url=source.getString("url");token=source.getString("token");sid=source.getString("sid");}catch(Exception e){event("denied",0,0);return;}
-   if(url==null||token==null||sid==null||!sid.matches("[a-f0-9]{16,64}")||token.length()<32||token.length()>8192||!token.matches("[A-Za-z0-9_.-]+")){event("denied",0,0);return;}
+   String url,token=null,sid,expectedOrigin=null;
+   try{url=source.getString("url");sid=source.getString("sid");
+    String kind=source.hasKey("kind")&&!source.isNull("kind")?source.getString("kind"):"gateway";
+    if("opencode-native".equals(kind)){direct=true;expectedOrigin=source.getString("origin");if(source.hasKey("token"))throw new IllegalArgumentException("unexpected header");}
+    else if("gateway".equals(kind))token=source.getString("token");
+    else throw new IllegalArgumentException("unknown preview kind");
+   }catch(Exception e){event("denied",0,0);return;}
+   if(url==null||url.length()>1024||sid==null||!sid.matches("[a-f0-9]{16,64}")||(!direct&&(token==null||token.length()<32||token.length()>8192||!token.matches("[A-Za-z0-9_.-]+")))){event("denied",0,0);return;}
    Uri target=Uri.parse(url);prefix="/web/"+sid+"/";origin="https://"+target.getAuthority();
-   if(!navigation(target)||!prefix.equals(target.getPath())||target.getQuery()!=null||target.getFragment()!=null){event("denied",0,0);return;}
+   if(direct){
+    pairPath=target.getEncodedPath();
+    if(expectedOrigin==null||!origin.equals(expectedOrigin)||!exactPair(target)||!pairPath.matches("/auth/connect/[A-Za-z0-9_-]{16,128}")){event("denied",0,0);return;}
+   }else if(!navigation(target)||!prefix.equals(target.getPath())||target.getQuery()!=null||target.getFragment()!=null){event("denied",0,0);return;}
    try{
     sweepStaleProfiles();
     web=new WebView(context);
@@ -132,6 +173,7 @@ public final class AgentHubPreviewPackage implements ReactPackage {
     // Release app only: no remote debugging of authenticated web content.
     if((context.getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)==0)WebView.setWebContentsDebuggingEnabled(false);
     WebViewCompat.getProfile(web).getCookieManager().setAcceptThirdPartyCookies(web,false);
+    if(direct)directReadinessScript();
    }catch(Throwable e){destroyPreview();event("unsupported",0,0);return;}
    WebSettings s=web.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);
    s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setAllowFileAccessFromFileURLs(false);s.setAllowUniversalAccessFromFileURLs(false);
@@ -143,19 +185,34 @@ public final class AgentHubPreviewPackage implements ReactPackage {
    web.setWebViewClient(new WebViewClient(){
     @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){boolean deny=!r.isForMainFrame()||!navigation(r.getUrl());if(deny)event("blocked",0,0);return deny;}
     @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
-     Uri u=r.getUrl();if(sameOrigin(u))return null;
+     Uri u=r.getUrl();
+     if(sameOrigin(u)){
+      if(!direct||!pairRoute(u))return null;
+      // Exactly the native bootstrap and one exchange; no repeated
+      // navigation. The host independently enforces one-use.
+      if(exactPair(u)&&"GET".equals(r.getMethod())){
+       if(r.isForMainFrame()&&pairRequestUsed.compareAndSet(false,true))return null;
+       // Verified real v2: initial document GET 302 then an exact same-origin
+       // GET fetch (200 once; replay 401). Permit that single exchange only.
+       if(!r.isForMainFrame()&&pairRequestUsed.get()&&pairExchangeUsed.compareAndSet(false,true))return null;
+      }
+     }
      return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));
     }
-    @Override public void onPageStarted(WebView v,String u,android.graphics.Bitmap b){if(!navigation(Uri.parse(u))){failed=true;v.stopLoading();event("denied",0,0);}else event("loading",0,0);}
-    @Override public void onPageFinished(WebView v,String u){if(!failed&&navigation(Uri.parse(u)))event("loaded",0,100);}
-    @Override public void onReceivedHttpError(WebView v,WebResourceRequest r,WebResourceResponse resp){if(r.isForMainFrame()){failed=true;event("httpError",resp.getStatusCode(),0);}}
+    @Override public void onPageStarted(WebView v,String u,android.graphics.Bitmap b){
+     Uri target=Uri.parse(u);documentEpoch++;
+     if(direct&&exactPair(target)&&!pairPageStarted){pairPageStarted=true;event("loading",0,0);return;}
+     if(!navigation(target)){failed=true;v.stopLoading();event("denied",0,0);}else event("loading",0,0);
+    }
+    @Override public void onPageFinished(WebView v,String u){if(!failed&&navigation(Uri.parse(u))){if(direct)probeDirectReady(v,documentEpoch,60);else event("loaded",0,100);}}
+    @Override public void onReceivedHttpError(WebView v,WebResourceRequest r,WebResourceResponse resp){if(r.isForMainFrame()||(direct&&exactPair(r.getUrl())&&(resp.getStatusCode()==401||resp.getStatusCode()==403))){failed=true;event("httpError",resp.getStatusCode(),0);}}
     @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError e){if(r.isForMainFrame()){failed=true;event("networkError",0,0);}}
     @Override public void onReceivedSslError(WebView v,SslErrorHandler handler,android.net.http.SslError e){handler.cancel();failed=true;event("networkError",0,0);}
    });
    addView(web,new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT));
    post(this::fitWeb);
    event("loading",0,0);
-   web.loadUrl(url,Collections.singletonMap("Authorization","Bearer "+token));
+   if(direct){web.loadUrl(url);}else{web.loadUrl(url,Collections.singletonMap("Authorization","Bearer "+token));}
   }
   void destroyPreview(){
    final String name=profile;
@@ -191,4 +248,5 @@ public final class AgentHubPreviewPackage implements ReactPackage {
   @Override public Map<String,Object> getExportedCustomDirectEventTypeConstants(){return Collections.<String,Object>singletonMap("topPreviewState",Collections.singletonMap("registrationName","onPreviewState"));}
  }
 }
+
 

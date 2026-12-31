@@ -12,8 +12,8 @@
  *
  *   A terminal        the live PTY stream through the gateway
  *   B native          the session's structured events, recorded by the app
- *   C web             an agent's own web UI - no runner publishes a URL yet
- *   D remote desktop  no runner support at all
+ *   C web             OpenCode only; independently authenticated capability checked on open
+ *   D remote desktop  separate fresh authorized host capability, not a default runner mode
  *   E headless        the workflow run, its jobs and its steps
  *
  * A mode that cannot be fed says why instead of opening an empty screen.
@@ -103,4 +103,14 @@ export function displayMode(id: string | undefined | null): DisplayModeSpec {
 /** Modes a person can open right now, in prompt order. */
 export function openableModes(): DisplayModeSpec[] {
   return DISPLAY_MODES.filter((mode) => mode.status !== 'unsupported');
+}
+
+/** Agent-specific Web guard. The mode ID and route remain stable. A legacy
+ * record without an agent may ask the trusted native host issuer to identify
+ * it, but must never fall back to a generic or unauthenticated Web source. */
+export type SessionWebAccess = 'opencode' | 'legacy-discovery' | 'unavailable';
+export function sessionWebAccess(record: {agentId?:unknown}|null|undefined):SessionWebAccess {
+  if(!record)return 'unavailable';
+  if(record.agentId==='opencode')return 'opencode';
+  return record.agentId===undefined?'legacy-discovery':'unavailable';
 }

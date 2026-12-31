@@ -9,7 +9,7 @@ import { useI18n } from '../../src/i18n';
 import { colors, radius, spacing, typeScale, theme } from '../../src/theme';
 import { useSessionStore } from '../../src/services/session-store';
 import { setDisplayMode } from '../../src/services/data';
-import { DISPLAY_MODES, displayMode, type DisplayMode, type DisplayModeSpec } from '../../src/services/display-modes';
+import { DISPLAY_MODES, displayMode, sessionWebAccess, type DisplayMode, type DisplayModeSpec } from '../../src/services/display-modes';
 import { validDisplaySessionId } from '../../src/services/embedded-display';
 import { getGatewayUrl, getSessionCredential } from '../../src/services/secure-store';
 import { requestDesktopCapability } from '../../src/services/desktop-capability';
@@ -26,12 +26,13 @@ export default function DisplayModeScreen() {
   const { t, isRTL: ar } = useI18n();
   const { getSession, updateSession } = useSessionStore();
   const record = getSession(sid);
+  const webAccess=sessionWebAccess(record);
   const validSid = validDisplaySessionId(sid);
   const finished = record?.phase === 'closed' || record?.phase === 'expired';
   const [busy, setBusy] = useState<DisplayMode | null>(null);
   const switching = useRef(false);
-  const [desktopReady, setDesktopReady] = useState<{sid:string; expiresAt:number; platform:string}|null>(null);
-  const current = displayMode(record?.displayMode === 'remote-desktop' && (!desktopReady || desktopReady.sid !== sid || desktopReady.expiresAt <= Date.now() || finished) ? 'terminal' : record?.displayMode);
+  const [desktopReady, setDesktopReady] = useState<{sid:string; expiresAt:number; platform:string;agentId:string}|null>(null);
+  const current = displayMode(record?.displayMode === 'web' && webAccess==='unavailable' ? 'terminal' : record?.displayMode === 'remote-desktop' && (!desktopReady || desktopReady.sid !== sid || desktopReady.agentId!==record?.agentId || desktopReady.expiresAt <= Date.now() || finished) ? 'terminal' : record?.displayMode);
   // Probe once per session/phase. Retain only non-secret metadata (never the
   // viewer token). A missing, unauthorized, expired or old schema capability
   // hides Desktop; the regular terminal/web/native views remain unaffected.
@@ -39,23 +40,23 @@ export default function DisplayModeScreen() {
     let active=true;
     let expiryTimer: ReturnType<typeof setTimeout>|undefined;
     setDesktopReady(null);
-    if (validSid && !finished) void (async () => {
+    if (validSid && !finished && record?.agentId) void (async () => {
       try {
         const [gateway, token] = await Promise.all([getGatewayUrl(),getSessionCredential(sid)]);
         if (!token || !active) return;
-        const result = await requestDesktopCapability(gateway,sid,token);
-        if (!active || result.status !== 'ready' || result.sessionId !== sid || result.expiresAt <= Date.now()) return;
-        setDesktopReady({sid,expiresAt:result.expiresAt,platform:result.hostPlatform});
+        const result = await requestDesktopCapability(gateway,sid,token,fetch,record?.agentId);
+        if (!active || result.status !== 'ready' || result.sessionId !== sid || result.agentId!==record?.agentId || result.expiresAt <= Date.now()) return;
+        setDesktopReady({sid,expiresAt:result.expiresAt,platform:result.hostPlatform,agentId:result.agentId});
         expiryTimer=setTimeout(() => { if(active) setDesktopReady(null); }, result.expiresAt-Date.now());
       } catch { /* no trusted graphical capability; existing modes remain */ }
     })();
     return () => { active=false; if(expiryTimer) clearTimeout(expiryTimer); };
-  }, [sid, validSid, finished, record?.phase]);
+  }, [sid, validSid, finished, record?.phase,record?.agentId]);
 
   const label = (arText: string, enText: string) => ar ? arText : enText;
 
   const available = (spec: DisplayModeSpec) =>
-    validSid && !!spec.route && spec.status !== 'unsupported' &&
+    validSid && !!spec.route && spec.status !== 'unsupported' && (spec.id!=='web'||webAccess!=='unavailable') &&
     (!finished || (spec.id !== 'terminal' && spec.id !== 'web'));
 
   const choose = (spec: DisplayModeSpec) => {
@@ -71,7 +72,7 @@ export default function DisplayModeScreen() {
 
   const description = (spec: DisplayModeSpec) => {
     if (spec.id === 'terminal') return label('شاشة الوكيل الأصلية ببث الطرفية الحقيقي. اكتب، اختار، واستخدم أدوات التحكم.', 'The agent’s original TUI over the live PTY. Type, select and use terminal controls.');
-    if (spec.id === 'web') return label('واجهة IDE أو التطبيق الموثّقة داخل WebView، لو الـRunner مشغّل واجهة ويب. اللمس والماوس حسب دعم الواجهة.', 'An authenticated IDE or app web interface in WebView when the runner exposes one. Touch and mouse follow the web UI’s support.');
+    if (spec.id === 'web') return webAccess==='opencode' ? label('واجهة OpenCode الأصلية عند وجود اتصال ويب موثّق لهذه الجلسة؛ يتم التحقق عند الفتح.', 'OpenCode’s original Web interface when this session has an authenticated connection. Checked on open.') : webAccess==='legacy-discovery' ? label('جلسة قديمة: يلزم أن يؤكد المضيف المصرح به أنها OpenCode قبل فتح الويب.', 'Legacy session: an authorized host must identify it as OpenCode before Web opens.') : label('لا يوجد مسار Web موثّق لهذا الوكيل في التطبيق. الطرفية متاحة للجلسات المدعومة.', 'This agent has no verified Web route in the app. Supported sessions can use Terminal.');
     if (spec.id === 'native') return label('سجل أحداث الجلسة الحقيقي بشكل منظم، مش بديل وهمي لواجهة الوكيل.', 'A structured timeline of real session events, not a simulated agent interface.');
     if (spec.id === 'remote-desktop') return label('يتطلب بث سطح مكتب رسومي من الـRunner وبروتوكول إدخال آمن. لا يوجد هذا الدعم حاليًا.', 'Requires a graphical desktop stream and authenticated input transport. This runner does not provide them yet.');
     return label('تابع الوظائف والخطوات والوقت بدون طرفية تفاعلية.', 'Inspect jobs, steps and timing without using an interactive terminal.');
@@ -105,28 +106,6 @@ export default function DisplayModeScreen() {
         </View>
         <Text style={[styles.reason, ar && styles.textRight]}>{label('بدّل العرض من غير ما تبدأ Runner جديد. اختار الشاشة المناسبة للوكيل اللي شغّلته.', 'Switch display without starting another runner. Choose the surface appropriate to your running agent.')}</Text>
       </Card>
-      <Card style={styles.modeCard}>
-        <View style={[styles.modeHead, ar && styles.rtl]}>
-          <View style={styles.modeIcon}><Monitor size={22} color={colors.accent}/></View>
-          <View style={{flex:1,minWidth:0}}>
-            <Text style={[styles.modeTitle, ar && styles.textRight]}>{label('Desktop Peer · تجريبي','Desktop Peer · experimental')}</Text>
-            <Text style={[styles.kicker, ar && styles.textRight]}>{label('جهاز مصرح به فقط','AUTHORIZED HOST ONLY')}</Text>
-          </View>
-        </View>
-        <Text style={[styles.reason, ar && styles.textRight]}>{label('اتصل بنافذة وكيل على جهاز تملكه باستخدام WebRTC وكود مشاهدة مؤقت؛ لا يستخدم مشغّل هذه الجلسة أو GitHub Actions.','Pair with an agent application window on your own authorized host over WebRTC. This does not use this session runner or GitHub Actions.')}</Text>
-        <Button title={label('اتصال مستقل','Independent connection')} variant="secondary" onPress={()=>router.push('/desktop-peer')} style={{marginTop:spacing.sm}}/>
-      </Card>
-      <Card style={styles.modeCard}>
-        <View style={[styles.modeHead, ar && styles.rtl]}>
-          <View style={styles.modeIcon}><Monitor size={22} color={colors.accent}/></View>
-          <View style={{flex:1,minWidth:0}}>
-            <Text style={[styles.modeTitle, ar && styles.textRight]}>{label('Web Peer · تجريبي','Web Peer · experimental')}</Text>
-            <Text style={[styles.kicker, ar && styles.textRight]}>{label('مضيف مصرح به فقط','AUTHORIZED HOST ONLY')}</Text>
-          </View>
-        </View>
-        <Text style={[styles.reason, ar && styles.textRight]}>{label('عرض صفحة OpenCode الأصلية من مضيف مستقل مصرح به، باستخدام كود مشاهدة مؤقت. لا يعمل تلقائياً مع هذه الجلسة.','View the original OpenCode page from a separate authorized host using a short-lived viewer ticket. It does not automatically connect to this session.')}</Text>
-        <Button title={label('اتصال ويب مستقل','Independent web connection')} variant="secondary" onPress={()=>router.push('/web-peer')} style={{marginTop:spacing.sm}}/>
-      </Card>
       {!validSid && <Text style={styles.reason}>{label('رقم الجلسة غير صالح.', 'Invalid session ID.')}</Text>}
       {finished && <Text style={styles.reason}>{label('الجلسة انتهت. سجل الأحداث والمراقبة متاحين عند وجود بيانات.', 'This session has ended. Timeline and monitor can still show saved records.')}</Text>}
 
@@ -138,7 +117,7 @@ export default function DisplayModeScreen() {
         // Only a fresh authenticated capability can make Desktop appear.
         // Opening the view obtains a new capability independently.
         if (spec.id === 'remote-desktop') {
-          if (!desktopReady || desktopReady.sid!==sid || desktopReady.expiresAt<=Date.now() || finished) return null;
+          if (!desktopReady || desktopReady.sid!==sid || desktopReady.agentId!==record?.agentId || desktopReady.expiresAt<=Date.now() || finished) return null;
           return (
             <Card key={spec.id} style={styles.modeCard}>
               <View style={[styles.modeHead, ar && styles.rtl]}>

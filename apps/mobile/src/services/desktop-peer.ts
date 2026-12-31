@@ -2,7 +2,10 @@
  * credential or PAT ever reaches the peer. Only a scoped viewer pairing token. */
 export const DESKTOP_PEER_BASE='https://appassets.androidplatform.net/agenthub-desktop-peer/';
 export const MAX_PEER_TTL_MS=15*60_000;
-export type DesktopPair={endpoint:string;token:string;room:string;nonce:string;expiresAt:number};
+export type DesktopWindowBinding={sessionId:string;agentId:string;windowLease:string;hostEpoch:string};
+export type DesktopPair={endpoint:string;token:string;room:string;nonce:string;expiresAt:number;binding?:DesktopWindowBinding};
+export const validDesktopAgent=(value:unknown):value is string=>typeof value==='string'&&/^[a-z0-9][a-z0-9_-]{0,63}$/.test(value);
+export const validDesktopLease=(value:unknown):value is string=>typeof value==='string'&&/^[a-f0-9]{24,64}$/.test(value);
 const b64='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 function decodeAscii(value:string):string|null{
  if(!/^[A-Za-z0-9_-]+$/.test(value)||value.length>900)return null;
@@ -18,8 +21,15 @@ export function parseDesktopPair(endpoint:string,token:string,now=Date.now()):De
   const body=decodeAscii(parts[0]);if(!body)return null;
   const c=JSON.parse(body) as Record<string,unknown>;
   if(c.role!=='viewer'||typeof c.room!=='string'||!/^[a-f0-9]{32}$/.test(c.room)||typeof c.jti!=='string'||!/^[a-f0-9]{24}$/.test(c.jti)||typeof c.exp!=='number'||!Number.isSafeInteger(c.exp)||c.exp*1000<=now||c.exp*1000>now+MAX_PEER_TTL_MS)return null;
-  // The signaling server, not this local parser, verifies the HMAC signature.
-  return {endpoint:u.toString(),token:value,room:c.room,nonce:c.jti,expiresAt:c.exp*1000};
+  const fields=['session_id','agent_id','window_lease','host_epoch'];
+  let binding:DesktopWindowBinding|undefined;
+  if(fields.some(k=>c[k]!==undefined)){
+   if(typeof c.session_id!=='string'||!/^[a-f0-9]{16,64}$/.test(c.session_id)||!validDesktopAgent(c.agent_id)||!validDesktopLease(c.window_lease)||!validDesktopLease(c.host_epoch))return null;
+   binding={sessionId:c.session_id,agentId:c.agent_id,windowLease:c.window_lease,hostEpoch:c.host_epoch};
+  }
+  // Signaling server independently verifies HMAC, exact role, room and binding.
+  // Standalone engineering fixtures may omit binding; session route may not.
+  return {endpoint:u.toString(),token:value,room:c.room,nonce:c.jti,expiresAt:c.exp*1000,...(binding?{binding}:{})};
  }catch{return null}
 }
 export type PeerState='connecting'|'authenticated'|'waiting'|'negotiating'|'view'|'control'|'closed'|'denied'|'failed';
@@ -46,7 +56,13 @@ export function desktopPeerDocument(pair:DesktopPair,ar=false):string{
  const halt=state=>{if(closed)return;closed=true;enable(false);clearTimeout(expiry);try{dc?.close()}catch{}try{pc?.close()}catch{}try{ws?.close()}catch{}video.srcObject=null;note.textContent=config.text.unauth;event(state);};
  const expiry=setTimeout(()=>halt('closed'),Math.max(0,config.expiresAt-Date.now()));
  const signal=msg=>{if(!closed&&ws?.readyState===WebSocket.OPEN&&ws.bufferedAmount<65536)ws.send(JSON.stringify(msg));else halt('failed')};
- const channelSend=msg=>{if(!closed&&dc?.readyState==='open'&&dc.bufferedAmount<16384&&Date.now()<config.expiresAt)dc.send(JSON.stringify(msg));};
+ const channelSend=msg=>{
+  if(closed)return false;
+  // Never silently lose pointer-up or key/text. Failure closes the channel;
+  // the host then aborts and releases its scoped pointer.
+  if(dc?.readyState!=='open'||dc.bufferedAmount>=16384||Date.now()>=config.expiresAt){halt('failed');return false;}
+  try{dc.send(JSON.stringify(msg));return true;}catch{halt('failed');return false;}
+ };
  const refresh=()=>{if(media&&hello){note.textContent='';event('view');if(windowOnly&&pong&&dc?.readyState==='open'){enable(true);event('control');}}};
  try{
   // No camera/microphone, no STUN/TURN by default, no arbitrary input URL.
@@ -81,8 +97,11 @@ export function desktopPeerDocument(pair:DesktopPair,ar=false):string{
  }catch{halt('failed')}
  const position=e=>{const r=video.getBoundingClientRect(),w=video.videoWidth,h=video.videoHeight;if(!w||!h)return null;const scale=Math.min(r.width/w,r.height/h),dw=w*scale,dh=h*scale;const x=(e.clientX-r.left-(r.width-dw)/2)/dw,y=(e.clientY-r.top-(r.height-dh)/2)/dh;return x>=0&&x<=1&&y>=0&&y<=1?{x,y}:null;};
  const pointer=e=>{if(!control||!media||e.button>0)return;let phase=e.type==='pointerdown'?'down':e.type==='pointerup'||e.type==='pointercancel'?'up':'move';const p=position(e)||(phase==='up'&&activePointer===e.pointerId?lastPoint:null);if(!p)return;if(phase==='down'){if(activePointer!==null)return;activePointer=e.pointerId;try{video.setPointerCapture(e.pointerId)}catch{}}else if(activePointer!==e.pointerId)return;if(phase==='move'&&Date.now()-lastMove<34)return;lastMove=Date.now();lastPoint=p;if(phase==='up')activePointer=null;channelSend({v:1,t:'pointer',seq:++seq,phase,x:p.x,y:p.y});e.preventDefault();};
- for(const type of ['pointerdown','pointermove','pointerup','pointercancel'])video.addEventListener(type,pointer,{passive:false});
- send.onclick=()=>{const value=input.value;if(control&&value.length&&value.length<=256&&!(/[\\u0000-\\u001f\\u007f]/.test(value))){channelSend({v:1,t:'text',seq:++seq,value});input.value='';}};
+ for(const type of ['pointerdown','pointermove','pointerup'])video.addEventListener(type,pointer,{passive:false});
+ // A lost/cancelled active pointer may conceal an undelivered release. Close
+ // rather than reusing an unknown host button state. Normal up clears first.
+ for(const type of ['pointercancel','lostpointercapture'])video.addEventListener(type,e=>{if(activePointer===e.pointerId){activePointer=null;halt('closed');}},{passive:false});
+ send.onclick=()=>{const value=input.value;if(control&&value.length&&value.length<=256&&!(/[\\u0000-\\u001f\\u007f]/.test(value))){if(channelSend({v:1,t:'text',seq:++seq,value}))input.value='';}};
  enter.onclick=()=>control&&channelSend({v:1,t:'key',seq:++seq,key:'Enter'});
  backspace.onclick=()=>control&&channelSend({v:1,t:'key',seq:++seq,key:'Backspace'});
  close.onclick=()=>halt('closed');window.addEventListener('pagehide',()=>halt('closed'));

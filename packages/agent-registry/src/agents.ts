@@ -184,7 +184,7 @@ const CORE_AGENTS = {
     },
     displayModes: ['terminal', 'acp', 'web'],
     defaultDisplayMode: 'terminal',
-    limitations: ['ACP and its web interface are not wired into the app yet.'],
+    limitations: ['ACP is not wired. Legacy OpenCode Web UI served through the existing authenticated gateway was smoke-tested; direct V2 native pairing is a separate local candidate, not a remotely authorized host proof.'],
   },
 
   cline: {
@@ -338,7 +338,7 @@ const CORE_AGENTS = {
     osSupport: {
       linux: {
         status: 'experimental',
-        note: 'Official uv install is documented, but nothing has been installed or run in Agent Hub.',
+        note: 'Legacy uv CLI remains documented-only. The separate maintained Agent Canvas 1.60.0 local Web stack and native pairing API were exercised; no mobile host integration or legacy CLI run.',
       },
       macos: {
         status: 'experimental',

@@ -6,7 +6,7 @@ import { colors, radius, spacing, typeScale, theme } from '../theme';
 import { useI18n } from '../i18n';
 import { useSessionStore } from '../services/session-store';
 import { setDisplayMode } from '../services/data';
-import { displayMode, type DisplayMode } from '../services/display-modes';
+import { displayMode, sessionWebAccess, type DisplayMode } from '../services/display-modes';
 import { validDisplaySessionId } from '../services/embedded-display';
 
 const VIEWS = [
@@ -21,12 +21,14 @@ export function SessionViewportBar({ sid, selected, compact = false }: { sid: st
   const { isRTL } = useI18n();
   const router = useRouter();
   const { updateSession, getSession } = useSessionStore();
-  const phase = getSession(sid)?.phase;
+  const record=getSession(sid);
+  const phase = record?.phase;
+  const webAccess=sessionWebAccess(record);
   const finished = phase === 'closed' || phase === 'expired';
   const switching = useRef(false);
   const choose = useCallback((id: DisplayMode) => {
     if (switching.current || id === selected || !validDisplaySessionId(sid) ||
-      (finished && (id === 'web' || id === 'terminal'))) return;
+      (finished && (id === 'web' || id === 'terminal')) || (id==='web'&&webAccess==='unavailable')) return;
     const route = displayMode(id).route;
     if (!route) return;
     switching.current = true;
@@ -35,15 +37,16 @@ export function SessionViewportBar({ sid, selected, compact = false }: { sid: st
     setDisplayMode(sid, id).catch(() => undefined);
     // Replace the view, not the runner or the session. Avoid a stack of live PTYs.
     router.replace(route(sid));
-  }, [finished, router, selected, sid, updateSession]);
+  }, [finished, router, selected, sid, updateSession,webAccess]);
 
   return (
     <View style={styles.wrap}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.row, compact && styles.compactRow, isRTL && styles.rtl]}>
         {VIEWS.map(({id, Icon, en, ar}) => {
           const active = id === selected;
-          const label = isRTL ? ar : en;
-          const disabled = !validDisplaySessionId(sid) || !!(finished && (id === 'terminal' || id === 'web'));
+          const unavailableWeb=id==='web'&&webAccess==='unavailable';
+          const label = unavailableWeb ? (isRTL?'ويب غير متاح':'Web unavailable') : isRTL ? ar : en;
+          const disabled = !validDisplaySessionId(sid) || unavailableWeb || !!(finished && (id === 'terminal' || id === 'web'));
           return (
             <Pressable key={id} onPress={() => choose(id)} disabled={disabled} accessibilityRole="tab"
               accessibilityLabel={label} accessibilityState={{ selected: active, disabled }}
