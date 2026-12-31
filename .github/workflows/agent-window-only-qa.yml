@@ -37,7 +37,7 @@ jobs:
           mkdir -p "$D/home" "$D/runtime" "$D/artifacts" "$D/project"
           chmod 700 "$D/runtime"
           cat > "$D/test.py" <<'PY'
-          import pathlib, sys, subprocess, time, json, shlex, hashlib, os, signal
+          import pathlib, sys, subprocess, time, json, shlex, hashlib, os, signal, re
           from Xlib import display
           from PIL import Image
           R=pathlib.Path(sys.argv[1]); OUT=R/'artifacts'; W=R/'project'
@@ -67,6 +67,12 @@ jobs:
                   except Exception: return False
               return False
           def focus(wid): return ancestor(D.get_input_focus().focus,wid)
+          def focus_local(wid):
+              run('xdotool','windowfocus',str(wid))
+              for _ in range(20):
+                  if focus(wid): return True
+                  time.sleep(.05)
+              return False
           def image(wid,label):
               assert wid!=xr.id
               g=win(wid).get_geometry(); p=OUT/(label+'.png')
@@ -83,8 +89,13 @@ jobs:
               p=dict(line.split('=',1) for line in run('xdotool','getwindowgeometry','--shell',str(target)).splitlines() if '=' in line)
               px=int(p['X'])+int(x*g.width); py=int(p['Y'])+int(y*g.height)
               if not (0<=px<screen.width_in_pixels and 0<=py<screen.height_in_pixels): return False
-              run('xdotool','mousemove','--sync',str(px),str(py)); D.sync()
-              if not ancestor(xr.query_pointer().child,target): return False
+              run('xdotool','mousemove',str(px),str(py)); D.sync()
+              for _ in range(20):
+                  pos=xr.query_pointer()
+                  if (pos.root_x,pos.root_y)==(px,py): break
+                  time.sleep(.05)
+              else: return False
+              if not ancestor(pos.child,target): return False
               run('xdotool','click','1'); return True
           def type_text(target,requested,value):
               if requested!=target or not focus(target) or len(value)>256 or not value.isprintable(): return False
@@ -101,9 +112,10 @@ jobs:
                   cmd=next(line[5:] for line in desktop.read_text().splitlines() if line.startswith('Exec='))
                   args=[x for x in shlex.split(cmd) if not x.startswith('%')]
                   assert args and not any('http' in x for x in args)
+                  print('OpenCode executable:',pathlib.Path(args[0]).name)
                   app=spawn(args); oc=wait_window('OpenCode|opencode',50); place(oc,40,40,1000,720); time.sleep(2)
                   before,size=image(oc,'opencode-native-window-before'); result['native_opencode_window']=True; result['opencode_window_size']=size
-                  run('xdotool','windowfocus','--sync',str(oc))
+                  assert focus_local(oc)
                   if key(oc,oc,'ctrl+comma'):
                       time.sleep(1.2); after,_=image(oc,'opencode-native-window-after-key')
                       result['native_opencode_keyboard_ui_changed']=before!=after
@@ -113,7 +125,14 @@ jobs:
                   try: os.killpg(app.pid,signal.SIGTERM)
                   except ProcessLookupError: pass
                   time.sleep(.8)
-              except Exception as e: result['opencode_capture_error']=type(e).__name__+': '+str(e)[:180]
+              except Exception as e:
+                  result['opencode_capture_error']=type(e).__name__+': '+str(e)[:180]
+                  if 'app' in locals(): print('OpenCode process status:',app.poll())
+                  try: print('Disposable X window tree:',run('xwininfo','-root','-tree')[-1500:])
+                  except Exception: pass
+                  if (R/'app.log').is_file():
+                      for line in (R/'app.log').read_text(errors='replace').splitlines()[-40:]:
+                          if re.search(r'error|fail|sandbox|fatal|warning|display|egl|gpu|x11',line,re.I) and not re.search(r'token|authorization|password|secret|api.key',line,re.I): print('OpenCode diagnostic:',line[:240])
               # Deterministic native coding editor real file entry, no simulated UI.
               a=W/'qa-target.py'; b=W/'qa-other.py'
               a.write_text('# Agent Hub local editor smoke\n'); b.write_text('# unrelated window must remain unchanged\n')
@@ -121,14 +140,15 @@ jobs:
               spawn(['geany','-i',str(a)]); target=wait_window('qa-target.py',15); place(target,10,20,700,600)
               spawn(['geany','-i',str(b)]); other=wait_window('qa-other.py',15); assert other!=target; place(other,750,20,650,600)
               before,size=image(target,'native-editor-before'); result['editor_window']=True; result['editor_window_size']=size
-              run('xdotool','windowfocus','--sync',str(other))
+              assert focus_local(other)
               result['wrong_window_rejected']=not click(target,other,.5,.5) and not type_text(target,other,'NEVER')
               result['focus_mismatch_rejected']=not type_text(target,target,'NEVER')
               result['outside_coordinates_rejected']=not click(target,target,1.01,.5) and not click(target,target,-.1,.5)
               place(other,200,100,650,600); run('xdotool','windowraise',str(other)); D.sync()
               result['occlusion_rejected']=not click(target,target,.55,.32)
               place(other,750,20,650,600)
-              run('xdotool','windowraise',str(target)); run('xdotool','windowfocus','--sync',str(target))
+              result['untargeted_file_unchanged']=b.read_bytes()==original
+              run('xdotool','windowraise',str(target)); assert focus_local(target)
               assert click(target,target,.55,.32)
               assert focus(target) and key(target,target,'ctrl+End')
               assert type_text(target,target,'# WINDOW_SCOPED_QA_MARKER')
@@ -154,7 +174,7 @@ jobs:
           sudo unshare --net -- bash -c '
             set -e
             ip link set lo up
-            exec runuser -u "$1" -- env -i HOME="$2/home" XDG_RUNTIME_DIR="$2/runtime" XDG_CONFIG_HOME="$2/home/config" XDG_DATA_HOME="$2/home/data" PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 USER="$1" LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 OPENCODE_DISABLE_AUTOUPDATE=1 timeout 180s dbus-run-session -- xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" /usr/bin/python3 "$2/test.py" "$2"
+            exec runuser -u "$1" -- env -i HOME="$2/home" TMPDIR="$2/runtime" XDG_RUNTIME_DIR="$2/runtime" XDG_CONFIG_HOME="$2/home/config" XDG_DATA_HOME="$2/home/data" PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 USER="$1" LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 OPENCODE_DISABLE_AUTOUPDATE=1 timeout 180s dbus-run-session -- xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" /usr/bin/python3 "$2/test.py" "$2"
           ' shell "$USER" "$D"
       - name: Upload only test project application window images and result
         if: always()
