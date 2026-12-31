@@ -10,6 +10,7 @@ import { getPat } from '../../src/services/secure-store';
 import { listRuns, listJobsForRun, getRun, type WorkflowRun, type Job } from '../../src/services/github';
 import { ensureConnection, disposeConnection, removeConnectionListener } from '../../src/services/connection-manager';
 import type { GatewayEvent } from '../../src/services/gateway';
+import { mobileAgentName } from '../../src/catalog/mobile-launch';
 import { useSessionStore } from '../../src/services/session-store';
 
 type LaunchState = {
@@ -29,6 +30,7 @@ export default function Launch() {
   const { getSession, updateSession } = useSessionStore();
   const record = getSession(sid);
   const repo = record?.repo || '';
+  const agentName = mobileAgentName(record?.agentId ?? 'codex');
   const createdAt = record?.createdAt || Date.now();
 
   const [steps, setSteps] = useState<StepItem[]>([
@@ -37,10 +39,11 @@ export default function Launch() {
     { label: t('launch_queued'), state: 'pending' },
     { label: t('launch_starting'), state: 'pending' },
     { label: t('launch_checkout'), state: 'pending' },
-    { label: t('launch_codex'), state: 'pending' },
+    { label: isRTL ? `تثبيت ${agentName}` : `Installing ${agentName}`, state: 'pending' },
     { label: t('launch_bridge'), state: 'pending' },
     { label: t('launch_ready'), state: 'pending' },
   ]);
+  useEffect(() => { setSteps(prev => prev.map((step,i) => i === 5 ? {...step,label: isRTL ? `تثبيت ${agentName}` : `Installing ${agentName}`} : step)); }, [agentName,isRTL]);
   const [error, setError] = useState('');
   const [run, setRun] = useState<WorkflowRun | null>(null);
   const runRef = useRef<WorkflowRun | null>(null);
@@ -65,7 +68,7 @@ export default function Launch() {
       if (event.type === 'status') setPhase(event.phase);
       if (event.type === 'runner_connected') {
         mark(0, 'done'); mark(1, 'done'); markUpTo(3, 'done');
-        // Go straight to the terminal. Codex signs in inside it, so there is no
+        // Go straight to the terminal. Each selected agent signs in inside its own UI, so there is no
         // auth screen to wait on here.
         if (!navigatedRef.current) {
           navigatedRef.current = true;
@@ -182,7 +185,7 @@ export default function Launch() {
       <ScrollView contentContainerStyle={{ paddingHorizontal: spacing.lg, paddingBottom: spacing.xxl }}>
         <View style={styles.heading}><View style={styles.heroIcon}><Cloud size={27} color={colors.brand}/></View><View style={{flex:1}}><Text style={styles.kicker}>WORKSPACE / INSTALL</Text><Text style={styles.title}>{t('launch_preparing')}</Text></View></View>
         <Text style={styles.sub}>
-          {repo} · {record?.ref}
+          {repo} · {record?.ref} · {agentName}
         </Text>
 
         <Card style={{ marginTop: spacing.lg, borderTopColor: colors.brandDeep }}>

@@ -7,11 +7,14 @@ import { CatalogMark, Pill, SURFACE_LABEL } from './ui';
 import { TextField } from '../components/ui';
 import { colors, fonts, radius, spacing, typeScale } from '../theme';
 import { agentReadiness, filterTools, type EvidenceFilter, type Readiness, type ToolFilter } from './readiness';
+import { startupEvidenceFor } from './mobile-launch';
+import { officialWorkspaceFor } from './launch-guide';
 import { costAccessFor, costLabel, type CostKind } from './cost-access';
 
 export function readinessText(verdict: Readiness, rtl: boolean): { label: string; detail: string; tone: 'success' | 'warning' | 'neutral' | 'brand' } {
   switch (verdict.reason) {
     case 'codex': return { label: rtl ? 'متاح هنا' : 'Ready here', detail: rtl ? 'طرفية Codex مجرّبة على Linux؛ يحتاج تسجيل دخول ChatGPT.' : 'Interactive Codex terminal proven on Linux; ChatGPT sign-in required.', tone: 'success' };
+    case 'connected-experimental': { const proof = startupEvidenceFor(verdict.mode); return { label: rtl ? 'بدء مجرّب · تجريبي' : 'Startup tested · experimental', detail: proof ? `${proof.version} · ${rtl ? proof.ar : proof.en}` : (rtl ? 'مسار طرفية تجريبي؛ لا تحقق من تسجيل الدخول.' : 'Experimental terminal; sign-in not verified.'), tone: 'warning' }; }
     case 'verified-unwired': return { label: rtl ? 'سطح مجرّب' : 'Proven surface', detail: rtl ? `المجرّب: ${verdict.provenModes.join(', ')} • لا يوجد زر تشغيل مرتبط بعد.` : `Proven: ${verdict.provenModes.join(', ')}. No launch route wired here yet.`, tone: 'brand' };
     case 'needs-testing': return { label: rtl ? 'تجريبي' : 'Experimental', detail: rtl ? 'أوامر في السجل، لم تُثبت جلسة تشغيل كاملة هنا.' : 'Registry commands exist; a complete launch here is not proven.', tone: 'warning' };
     case 'retired': return { label: rtl ? 'قديم / غير متاح' : 'Retired / unavailable', detail: rtl ? 'للمرجع فقط، وليس للتشغيل.' : 'Reference only; not offered for launch.', tone: 'neutral' };
@@ -31,7 +34,7 @@ const TOOL_CHIPS: { id: ToolFilter; en: string; ar: string }[] = [
   { id: 'other', en: 'Review / Platforms', ar: 'مراجعة / منصات' }, { id: 'legacy', en: 'Legacy', ar: 'قديم' },
 ];
 const EVIDENCE_CHIPS: { id: EvidenceFilter; en: string; ar: string }[] = [
-  { id: 'all', en: 'Any status', ar: 'كل الحالات' }, { id: 'ready', en: 'Ready here', ar: 'متاح هنا' },
+  { id: 'all', en: 'Any status', ar: 'كل الحالات' }, { id: 'ready', en: 'Launchable', ar: 'يمكن تشغيله' },
   { id: 'proven', en: 'Proven', ar: 'مجرّب' }, { id: 'experimental', en: 'Experimental', ar: 'تجريبي' },
   { id: 'unsupported', en: 'Not supported', ar: 'غير مدعوم' },
 ];
@@ -54,14 +57,15 @@ export function ToolDirectory({ isRTL, onDetails, onLaunch, initialEvidence = 'a
   const [evidence, setEvidence] = useState<EvidenceFilter>(initialEvidence);
   const [freeOnly, setFreeOnly] = useState(false);
   const items = useMemo(() => filterTools(AGENT_CATALOG, kind, evidence, query).filter(item => !freeOnly || costAccessFor(item.id).kind === 'free'), [kind, evidence, query, freeOnly]);
-  const ready = useMemo(() => AGENT_CATALOG.filter(item => agentReadiness(item).launchHere).length, []);
+  const ready = useMemo(() => AGENT_CATALOG.filter(item => agentReadiness(item).reason === 'codex').length, []);
+  const experimentalLaunches = useMemo(() => AGENT_CATALOG.filter(item => agentReadiness(item).reason === 'connected-experimental').length, []);
   return (
     <View style={styles.container}>
       <View style={[styles.summary, isRTL && styles.rowRTL]}>
         <View style={styles.summaryIcon}><TerminalSquare size={20} color={colors.accent} /></View>
         <View style={styles.summaryText}>
           <Text style={[styles.summaryTitle, isRTL && styles.alignRTL]}>{isRTL ? 'دليل الأدوات والبيئات' : 'Agent & IDE directory'}</Text>
-          <Text style={[styles.summaryNote, isRTL && styles.alignRTL]}>{AGENT_CATALOG.length} {isRTL ? 'منتج في الدليل' : 'catalog entries'} · {ready} {isRTL ? 'متاح للتشغيل هنا' : 'ready here'}</Text>
+          <Text style={[styles.summaryNote, isRTL && styles.alignRTL]}>{AGENT_CATALOG.length} {isRTL ? 'منتج في الدليل' : 'catalog entries'} · {ready} {isRTL ? 'مجرّب' : 'verified'} · {experimentalLaunches} {isRTL ? 'تشغيل تجريبي' : 'experimental launch'}</Text>
         </View>
       </View>
       <View style={[styles.search, isRTL && styles.rowRTL]}>
@@ -82,6 +86,7 @@ export function ToolDirectory({ isRTL, onDetails, onLaunch, initialEvidence = 'a
         const verdict = agentReadiness(item);
         const state = readinessText(verdict, isRTL);
         const cost = costAccessFor(item.id);
+        const workspace = officialWorkspaceFor(item);
         return <View key={item.id} style={[styles.card, verdict.launchHere && styles.cardReady]}>
           <Pressable accessibilityRole="button" accessibilityLabel={`${item.name}, ${state.label}, ${isRTL ? 'التفاصيل' : 'details'}`} onPress={() => onDetails(item)} style={({ pressed }) => [styles.cardBody, pressed && styles.pressed]}>
             <View style={[styles.row, isRTL && styles.rowRTL]}>
@@ -99,11 +104,11 @@ export function ToolDirectory({ isRTL, onDetails, onLaunch, initialEvidence = 'a
           </Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel={`${item.name}, ${isRTL ? 'دليل التثبيت والتشغيل' : 'install and launch guide'}`} onPress={() => onDetails(item)} style={({ pressed }) => [styles.guideButton, verdict.launchHere && styles.guideReady, isRTL && styles.rowRTL, pressed && styles.pressed]}>
             <BookOpen size={18} color={verdict.launchHere ? colors.bg : colors.brand} />
-            <Text style={[styles.guideText, verdict.launchHere && styles.guideReadyText]}>{verdict.launchHere ? (isRTL ? 'دليل التثبيت والتشغيل' : 'Install & launch guide') : (isRTL ? 'الإعداد والتعليمات الرسمية' : 'Setup & official guide')}</Text>
+            <Text style={[styles.guideText, verdict.launchHere && styles.guideReadyText]}>{verdict.launchHere ? (isRTL ? 'دليل التثبيت والتشغيل' : 'Install & launch guide') : workspace ? (isRTL ? 'دليل مساحة العمل الخارجية' : 'External workspace guide') : (isRTL ? 'الإعداد والتعليمات الرسمية' : 'Setup & official guide')}</Text>
             <ChevronRight size={17} color={verdict.launchHere ? colors.bg : colors.textMuted} style={isRTL ? { transform: [{ rotate: '180deg' }] } : undefined} />
           </Pressable>
-          {verdict.launchHere && onLaunch ? <Pressable accessibilityRole="button" accessibilityLabel={isRTL ? 'متابعة باستخدام Codex' : 'Continue with Codex'} onPress={() => onLaunch(item)} style={({ pressed }) => [styles.launchButton, pressed && styles.pressed]}>
-            <TerminalSquare size={17} color={colors.bg} /><Text style={styles.launchText}>{isRTL ? 'متابعة باستخدام Codex' : 'Continue with Codex'}</Text>
+          {verdict.launchHere && onLaunch ? <Pressable accessibilityRole="button" accessibilityLabel={isRTL ? `متابعة باستخدام ${item.name}` : `Continue with ${item.name}`} onPress={() => onLaunch(item)} style={({ pressed }) => [styles.launchButton, pressed && styles.pressed]}>
+            <TerminalSquare size={17} color={colors.bg} /><Text style={styles.launchText}>{isRTL ? `متابعة باستخدام ${item.name}` : `Continue with ${item.name}`}</Text>
           </Pressable> : null}
         </View>;
       })}

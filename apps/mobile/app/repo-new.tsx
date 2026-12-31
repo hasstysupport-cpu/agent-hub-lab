@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Check, Globe, Lock, GitBranch, ShieldCheck } from 'lucide-react-native';
 import { CatalogMark } from '../src/catalog/ui';
@@ -96,7 +96,8 @@ const labels = {
  },
 };
 export default function WorkspaceSetup() {
-  const router = useRouter(); const insets = useSafeAreaInsets();
+  const router = useRouter();
+ const {agentId}=useLocalSearchParams<{agentId?:string}>(); const insets = useSafeAreaInsets();
   const {isRTL}=useI18n(); const l=isRTL ? labels.ar : labels.en;
   const [name,setName]=useState(''); const [target,setTarget]=useState<DevelopmentTarget>('linux'); const [isPrivate,setPrivate]=useState(true);
   const [consent,setConsent]=useState(false); const [profile,setProfile]=useState<WorkspaceProfile|null>(null);
@@ -132,7 +133,7 @@ export default function WorkspaceSetup() {
     try{
       const pat=await getPat();if(!pat){router.replace('/login');return;}
       const p=await provisionWorkspace(pat,{name,isPrivate,developmentTarget:target,hostId:ACTIVE_HOST,publicConsent:consent,reuseExisting,onStep:setStep});
-      setProfile(p);router.replace(workspaceRoute(p));
+      setProfile(p);router.replace(typeof agentId === 'string' ? `${workspaceRoute(p)}?agentId=${encodeURIComponent(agentId)}` : workspaceRoute(p));
     }catch(e){
       setError(describe(e));
       if((e instanceof WorkspaceSetupError&&e.code==='collision')||(e instanceof GithubError&&e.status===422))setCollision(true);
@@ -216,12 +217,12 @@ export default function WorkspaceSetup() {
     </Card>:null}
     {busy||step?<Card style={{marginTop:spacing.lg}}><StepList steps={rows}/></Card>:null}
     {error?<Text accessibilityRole="alert" style={[styles.error,align]}>{error}</Text>:null}
-    {ready?<Button title={l.open} onPress={()=>router.replace(workspaceRoute(profile))} style={{marginTop:spacing.xl}}/>:
+    {ready?<Button title={l.open} onPress={()=>router.replace(typeof agentId === 'string' ? `${workspaceRoute(profile)}?agentId=${encodeURIComponent(agentId)}` : workspaceRoute(profile))} style={{marginTop:spacing.xl}}/>:
       checked?<Button title={profile?l.retry:isPrivate?l.createPrivate:l.createPublic} onPress={()=>submit(false)} loading={busy}
         disabled={busy||(!isPrivate&&!consent)} style={{marginTop:spacing.xl}}/>:
       !checking?<Button title={l.reset} onPress={()=>{setError('');void check();}} style={{marginTop:spacing.xl}}/>:null}
     {collision&&!profile?<Button title={l.useExisting} variant="secondary" onPress={()=>submit(true)} disabled={busy||(!isPrivate&&!consent)} style={{marginTop:spacing.sm}}/>:null}
-    <Button title={l.openExisting} variant="ghost" disabled={busy} onPress={()=>router.replace('/projects')} style={{marginTop:spacing.sm}}/>
+    <Button title={l.openExisting} variant="ghost" disabled={busy} onPress={()=>router.replace(typeof agentId === 'string' ? `/projects?agentId=${encodeURIComponent(agentId)}` : '/projects')} style={{marginTop:spacing.sm}}/>
     <Text style={[styles.hint,{marginTop:spacing.md},align]}>{l.note}</Text>
   </ScrollView>;
 }

@@ -9,7 +9,7 @@ const temp = mkdtempSync(join(tmpdir(), 'agenthub-workflow-'));
 const code = readFileSync(new URL('../apps/mobile/src/services/github.ts', import.meta.url), 'utf8');
 const modulePath = join(temp, 'github.mts');
 writeFileSync(modulePath, code.replace("import { AGENT_HUB_CODEX_WORKFLOW_YAML } from '../workflow/agent-hub-codex.workflow';", 'const AGENT_HUB_CODEX_WORKFLOW_YAML = "";'));
-const { inspectAgentHubWorkflow, applyReviewedAgentHubWorkflow } = await import(pathToFileURL(modulePath).href);
+const { inspectAgentHubWorkflow, applyReviewedAgentHubWorkflow, dispatchWorkflow } = await import(pathToFileURL(modulePath).href);
 const NEW = 'name: New native login\n';
 const REPO = 'owner/test', BRANCH = 'feature/native';
 function fixture(initial, opt={}) {
@@ -76,5 +76,25 @@ test('a new file after missing-state review invalidates consent', async()=>{
   f.setState({sha:'someone-created',text:'custom\n'});
   await assert.rejects(()=>applyReviewedAgentHubWorkflow('test',REPO,BRANCH,reviewed,NEW),/changed after review/);
   assert.equal(f.calls.filter(x=>x.method==='PUT').length,0);
+});
+test('selected native agent arrives unchanged at workflow dispatch, never silently Codex',async()=>{
+  const workflow=readFileSync(new URL('../apps/mobile/src/workflow/agent-hub-codex.workflow.ts',import.meta.url),'utf8');
+  const yaml=JSON.parse(workflow.match(/AGENT_HUB_CODEX_WORKFLOW_YAML = (.*);/)[1]);
+  const expected=['codex','claude','gemini','copilot','opencode','pi','cline','kilo','qwen','crush'];
+  const choices=yaml.slice(yaml.indexOf('      mode:'),yaml.indexOf('      enable_experimental:'));
+  for(const mode of expected) {
+    assert.ok(new RegExp('(?:^|\\n)\\s*- '+mode+'(?:\\n|$)').test(choices),'workflow offers '+mode);
+  }
+  const calls=[];
+  globalThis.fetch=async(url,init)=>{calls.push({url,body:JSON.parse(init.body)});return new Response(null,{status:204})};
+  for(const mode of expected){
+    const payload={session_id:'fixture',gateway_url:'https://example.test',mode,enable_experimental:mode!=='codex'};
+    await dispatchWorkflow('fixture-token',REPO,'agent-hub-codex.yml',BRANCH,payload);
+    const req=calls.at(-1);assert.equal(req.body.ref,BRANCH);assert.equal(req.body.inputs.mode,mode);
+    assert.equal(req.body.inputs.enable_experimental,mode==='codex'?undefined:true);
+    if(mode!=='codex') await assert.rejects(()=>dispatchWorkflow('fixture-token',REPO,'agent-hub-codex.yml',BRANCH,{...payload,enable_experimental:false}),/opt-in/);
+  }
+  await assert.rejects(()=>dispatchWorkflow('fixture-token',REPO,'agent-hub-codex.yml',BRANCH,{session_id:'fixture',gateway_url:'https://example.test',mode:'__proto__',enable_experimental:true}),/Unknown/);
+  assert.equal(calls.length,expected.length);
 });
 process.on('exit',()=>rmSync(temp,{recursive:true,force:true}));

@@ -1,6 +1,8 @@
 import type { AgentCatalogItem } from '@agenthub/catalog';
 import { AGENTS, AGENT_IDS, AGENT_LIBRARY, VERIFIED_MODES } from '@agenthub/agent-registry';
 import type { AgentId, DisplayMode } from '@agenthub/agent-registry';
+import { catalogIdForAgent, isMobileAgentId, readSelectedAgent, type MobileAgentId } from './mobile-launch';
+import { AGENT_CATALOG } from '@agenthub/catalog';
 
 /** Evidence about a product is not the same thing as a route wired into this app. */
 export type Evidence = 'proven' | 'experimental' | 'unsupported';
@@ -10,7 +12,9 @@ export interface Readiness {
   evidence: Evidence;
   provenModes: DisplayMode[];
   launchHere: boolean;
-  reason: 'codex' | 'verified-unwired' | 'needs-testing' | 'catalog-only' | 'retired' | 'unsupported';
+  /** Exact workflow mode, present only when this app has a matching dispatch route. */
+  mode?: MobileAgentId;
+  reason: 'codex' | 'connected-experimental' | 'verified-unwired' | 'needs-testing' | 'catalog-only' | 'retired' | 'unsupported';
 }
 
 export function agentReadiness(item: AgentCatalogItem): Readiness {
@@ -25,11 +29,14 @@ export function agentReadiness(item: AgentCatalogItem): Readiness {
     return { evidence: 'unsupported', provenModes: [], launchHere: false, reason: 'unsupported' };
   }
   const modes = (VERIFIED_MODES[id] ?? []).filter((mode) => manifest.displayModes.includes(mode));
-  // Current app/task-config is wired to the Codex workflow, not an arbitrary agent.
-  // This is intentionally an exact allow-list; verified web UI is not a Codex launch.
-  const launchHere = item.id === 'codex-cli' && id === 'codex' &&
-    manifest.osSupport.linux.status === 'available' && modes.includes('terminal');
-  if (launchHere) return { evidence: 'proven', provenModes: modes, launchHere: true, reason: 'codex' };
+  // Allow only named IDs with a matching, non-retired catalogue record and a Linux native terminal manifest.
+  // Startup capability is not proof of provider authentication or inference.
+  const connected = isMobileAgentId(id) && catalogIdForAgent(id) === item.id &&
+    manifest.osSupport.linux.status !== 'coming_soon' && manifest.displayModes.includes('terminal');
+  if (connected && id === 'codex' && manifest.osSupport.linux.status === 'available' && modes.includes('terminal')) {
+    return { evidence: 'proven', provenModes: modes, launchHere: true, mode: id, reason: 'codex' };
+  }
+  if (connected && id !== 'codex') return { evidence: 'experimental', provenModes: modes, launchHere: true, mode: id, reason: 'connected-experimental' };
   if (modes.length > 0) return { evidence: 'proven', provenModes: modes, launchHere: false, reason: 'verified-unwired' };
   return { evidence: 'experimental', provenModes: [], launchHere: false, reason: 'needs-testing' };
 }
@@ -57,6 +64,15 @@ export function filterTools(items: AgentCatalogItem[], filter: ToolFilter, evide
 
 /** A caller must pass the exact picked catalog record, not merely a provider name. */
 export function taskRouteFor(item: AgentCatalogItem, repo: string, ref: string) {
-  if (!agentReadiness(item).launchHere || !repo.trim() || !ref.trim()) return null;
-  return { pathname: '/task-config' as const, params: { repo, ref } };
+  const verdict = agentReadiness(item);
+  if (!verdict.launchHere || !verdict.mode || !repo.trim() || !ref.trim()) return null;
+  return { pathname: '/task-config' as const, params: { repo, ref, agentId: verdict.mode } };
+}
+
+/** Validate a selected ID against the actual catalog/registry before any workflow operation. */
+export function launchableAgent(value: unknown): AgentCatalogItem | null {
+  const id = readSelectedAgent(value);
+  if (!id) return null;
+  const item = AGENT_CATALOG.find(entry => entry.id === catalogIdForAgent(id));
+  return item && agentReadiness(item).mode === id ? item : null;
 }

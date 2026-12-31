@@ -168,7 +168,7 @@ const DOCS = {
   cline: 'https://github.com/cline/cline',
   aider: 'https://aider.chat/docs/',
   goose: 'https://github.com/block/goose',
-  pi: 'https://github.com/badlogic/pi-mono',
+  pi: 'https://github.com/earendil-works/pi',
   openhands: 'https://docs.openhands.dev/openhands/usage/cli/installation',
 };
 
@@ -615,20 +615,20 @@ const CORE_LIBRARY = {
 
   pi: {
     id: 'pi',
-    lifecycle: 'documented',
-    lastVerifiedAt: '2026-12-09',
-    lifecycleNote: 'Package and repository read. Nothing installed or run.',
+    lifecycle: 'smoke-tested',
+    lastVerifiedAt: '2026-12-31',
+    lifecycleNote: 'Pinned official package installed and native terminal startup verified on Linux; no auth or inference.',
     testLog: [
       {
-        at: '2026-12-09',
-        kind: 'documentation-review',
+        at: '2026-12-31',
+        kind: 'smoke',
         result: 'passed',
-        environment: 'docs',
-        agentVersion: null,
-        evidence: 'npm registry entry for @mariozechner/pi-coding-agent and the repository README.',
+        environment: 'linux-local-node24',
+        agentVersion: '1.12.0',
+        evidence: 'Official @earendil-works/pi-coding-agent pinned package; native PTY opened /login prompt, no auth/model calls; fd/ripgrep warnings observed.',
       },
     ],
-    requirements: { linux: [node(DOCS.pi)], macos: [node(DOCS.pi)], windows: [node(DOCS.pi)] },
+    requirements: { linux: [{ ...node(DOCS.pi), versionRange: '>=22.19' }], macos: [{ ...node(DOCS.pi), versionRange: '>=22.19' }], windows: [{ ...node(DOCS.pi), versionRange: '>=22.19' }] },
     environmentVariables: baseEnv,
     interaction: {
       terminal: true,

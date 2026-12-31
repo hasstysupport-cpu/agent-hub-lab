@@ -22,7 +22,9 @@ try {
   }
   const require = createRequire(import.meta.url);
   const { AGENT_CATALOG } = require(join(out, 'packages/catalog/src/index.js'));
-  const { agentReadiness, filterTools, taskRouteFor } = require(join(out, 'apps/mobile/src/catalog/readiness.js'));
+  const { agentReadiness, filterTools, taskRouteFor, launchableAgent } = require(join(out, 'apps/mobile/src/catalog/readiness.js'));
+  const { MOBILE_AGENT_IDS, agentDispatchFields, readSelectedAgent, startupEvidenceFor } = require(join(out, 'apps/mobile/src/catalog/mobile-launch.js'));
+  const expected = MOBILE_AGENT_IDS.map(mode => ({codex:'codex-cli',claude:'claude-code',gemini:'gemini-cli',copilot:'copilot-cli',opencode:'opencode',pi:'pi',cline:'cline',kilo:'kilo-code',qwen:'qwen-code',crush:'crush'})[mode]);
   const item = (id) => { const x = AGENT_CATALOG.find(x => x.id === id); assert.ok(x, id); return x; };
   let count = 0;
   const test = (label, run) => { run(); count++; console.log('PASS', label); };
@@ -30,19 +32,37 @@ try {
     assert.ok(AGENT_CATALOG.length > 30);
     for (const x of AGENT_CATALOG) assert.ok(['proven', 'experimental', 'unsupported'].includes(agentReadiness(x).evidence));
   });
-  test('only Codex is ready here; OpenCode web is proven but not routed', () => {
-    assert.deepEqual(AGENT_CATALOG.filter(x => agentReadiness(x).launchHere).map(x => x.id), ['codex-cli']);
-    assert.deepEqual(agentReadiness(item('opencode')), { evidence: 'proven', provenModes: ['web'], launchHere: false, reason: 'verified-unwired' });
-    assert.equal(agentReadiness(item('claude-code')).evidence, 'experimental');
-    assert.equal(agentReadiness(item('gemini-cli')).evidence, 'experimental');
+  test('exact core native launch modes; only Codex is fully proven', () => {
+    assert.deepEqual(AGENT_CATALOG.filter(x => agentReadiness(x).launchHere).map(x => x.id).sort(), [...expected].sort());
+    assert.equal(agentReadiness(item('codex-cli')).evidence, 'proven');
+    for (const id of expected.slice(1)) {
+      const verdict = agentReadiness(item(id));
+      assert.equal(verdict.evidence, 'experimental', id);
+      assert.equal(verdict.reason,'connected-experimental',id);
+      assert.ok(startupEvidenceFor(verdict.mode)?.version,id);
+    }
+    assert.ok(agentReadiness(item('opencode')).provenModes.includes('web'));
   });
-  test('real picker route preserves repository and branch, only for Codex', () => {
-    const repo = 'hasstysupport-cpu/agent-hub-lab';
-    const ref = 'resume-2026-12-30';
-    assert.deepEqual(taskRouteFor(item('codex-cli'), repo, ref), { pathname: '/task-config', params: { repo, ref } });
-    for (const x of AGENT_CATALOG.filter(x => x.id !== 'codex-cli')) assert.equal(taskRouteFor(x, repo, ref), null, x.id);
+  test('real picker route preserves repository, branch and exact agent ID', () => {
+    const repo = 'hasstysupport-cpu/agent-hub-lab', ref = 'resume-2026-12-30';
+    for (const x of AGENT_CATALOG) {
+      const route = taskRouteFor(x, repo, ref);
+      if (expected.includes(x.id)) assert.deepEqual(route,{pathname:'/task-config',params:{repo,ref,agentId:x.registryAgentId}},x.id);
+      else assert.equal(route,null,x.id);
+    }
     assert.equal(taskRouteFor(item('codex-cli'), '', ref), null);
     assert.equal(taskRouteFor(item('codex-cli'), repo, '  '), null);
+    for (const mode of MOBILE_AGENT_IDS) {
+      assert.equal(launchableAgent(mode).registryAgentId, mode);
+      assert.deepEqual(agentDispatchFields(mode,true),mode==='codex'?{mode}:{mode,enable_experimental:true});
+      assert.deepEqual(agentDispatchFields(mode,false),mode==='codex'?{mode}:null);
+    }
+    for(const bad of ['aider','bash','invented','',null,['codex'],'__proto__']) {
+      assert.equal(launchableAgent(bad),null);
+      assert.equal(agentDispatchFields(bad,true),null);
+    }
+    assert.equal(readSelectedAgent(undefined),'codex');
+    assert.equal(launchableAgent(undefined).registryAgentId,'codex');
   });
   test('forged registry alias and retired Codex cannot use the connected route', () => {
     const codex = item('codex-cli');
@@ -61,10 +81,11 @@ try {
     assert.ok(catalogOnlyIde.length > 0);
   });
   test('search and verification filters work together on real records', () => {
-    assert.deepEqual(filterTools(AGENT_CATALOG, 'all', 'ready', '').map(x => x.id), ['codex-cli']);
+    assert.deepEqual(filterTools(AGENT_CATALOG, 'all', 'ready', '').map(x => x.id).sort(), [...expected].sort());
     assert.deepEqual(filterTools(AGENT_CATALOG, 'cli', 'experimental', '  ANTHROPIC   claude  ').map(x => x.id), ['claude-code']);
-    assert.deepEqual(filterTools(AGENT_CATALOG, 'all', 'proven', 'OpenCode').map(x => x.id), ['opencode']);
-    assert.equal(filterTools(AGENT_CATALOG, 'ide', 'ready', '').length, 0);
+    assert.deepEqual(filterTools(AGENT_CATALOG, 'all', 'experimental', 'OpenCode').map(x => x.id), ['opencode']);
+    assert.deepEqual(filterTools(AGENT_CATALOG, 'ide', 'ready', '').map(x=>x.id).sort(), ['cline','kilo-code']);
+    for(const id of ['cline','kilo-code']) assert.ok(!agentReadiness(item(id)).provenModes.includes('web')); // only terminal path, not IDE extension proof
     assert.equal(filterTools(AGENT_CATALOG, 'all', 'all', 'no-such-tool-test-987').length, 0);
   });
   const { costAccessFor, costLabel } = require(join(out, 'apps/mobile/src/catalog/cost-access.js'));
@@ -83,14 +104,14 @@ try {
     assert.equal(costLabel('free',false),'Free tier');
     assert.equal(costLabel('free',true),'خطة مجانية محدودة');
   });
-  const { agentGuide } = require(join(out, 'apps/mobile/src/catalog/launch-guide.js'));
+  const { agentGuide, officialWorkspaceFor } = require(join(out, 'apps/mobile/src/catalog/launch-guide.js'));
   test('guide is safe for every actual catalogue entry and preserves project context', () => {
     const repo = 'example/project', ref = 'feature/guide';
     for (const x of AGENT_CATALOG) {
       const plan = agentGuide(x, repo, ref);
-      if (x.id === 'codex-cli') {
+      if (expected.includes(x.id)) {
         assert.equal(plan.action, 'review-task');
-        assert.deepEqual(plan.route, { pathname: '/task-config', params: {repo, ref} });
+        assert.deepEqual(plan.route, { pathname: '/task-config', params: {repo, ref, agentId: x.registryAgentId} });
         assert.equal(agentGuide(x, repo, '').action, 'choose-project');
         assert.equal(agentGuide(x, '', ref).route, null);
       } else {
@@ -99,11 +120,22 @@ try {
       }
       if (plan.docs) assert.ok(plan.docs.startsWith('https://'));
     }
-    assert.equal(agentGuide(item('opencode'), repo, ref).action, 'external-only');
+    assert.equal(agentGuide(item('opencode'), repo, ref).action, 'review-task');
     assert.equal(agentGuide(item('roo-code'), repo, ref).action, 'reference-only');
     const forged = {...item('codex-cli'), id: 'unrelated', officialDocumentation: 'file:///secret', officialRepository: undefined, officialWebsite: 'javascript:void(0)'};
     assert.equal(agentGuide(forged, repo, ref).route, null);
     assert.equal(agentGuide(forged, repo, ref).docs, undefined);
+  });
+  test('external workspaces are explicit fixed vendor links, never embedded or dispatched', () => {
+    assert.deepEqual(AGENT_CATALOG.filter(x=>officialWorkspaceFor(x)).map(x=>x.id).sort(),['bolt-new','devin','lovable','replit','v0']);
+    for(const x of AGENT_CATALOG.filter(x=>officialWorkspaceFor(x))) {
+      const plan=agentGuide(x,'private/repository','secret-branch');
+      assert.equal(plan.route,null);
+      assert.ok(plan.workspace.url.startsWith('https://'));
+      assert.ok(!plan.workspace.url.includes('private') && !plan.workspace.url.includes('secret-branch'));
+    }
+    assert.equal(agentGuide(item('jules')).action,'reference-only');
+    assert.equal(officialWorkspaceFor(item('jules')),undefined);
   });
   test('real directory and selector expose guides and guide component only navigates to safe review', () => {
     const source = p => readFileSync(join(root, p), 'utf8');
@@ -113,6 +145,10 @@ try {
     const view = source('apps/mobile/src/catalog/LaunchGuide.tsx');
     assert.ok(view.includes('router.push(plan.route)') && view.includes('No verified launch route'));
     assert.ok(!view.includes('dispatchWorkflow') && !view.includes('createSession'));
+    assert.ok(source('apps/mobile/app/task-config.tsx').includes('agentDispatchFields(selectedMode, experimentalConsent)'));
+    assert.ok(source('apps/mobile/app/task-config.tsx').includes('agentId: fields.mode'));
+    assert.ok(!source('apps/mobile/app/terminal/[sessionId].tsx').includes('sendInput(\u0060${record.initialTask}'));
+    assert.ok(source('apps/mobile/src/services/session-record-metadata.ts').includes('agentId: record.agentId'));
   });
   console.log(`${count}/${count} tests passed; ${AGENT_CATALOG.length} real catalogue entries.`);
 } finally { rmSync(scratch, { recursive: true, force: true }); }

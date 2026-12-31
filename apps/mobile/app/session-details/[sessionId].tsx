@@ -185,7 +185,7 @@ export default function SessionDetails() {
               const ctx = await workspaceCheckpoints.verifyResume(scope);
               if (!ctx) { Alert.alert(t('resume_title'), t('resume_none')); return; }
               // The note itself is never put in route params / deep-link state.
-              router.push({ pathname: '/task-config', params: { repo: ctx.repo, ref: ctx.ref, resumeSessionId: sid } });
+              router.push({ pathname: '/task-config', params: { repo: ctx.repo, ref: ctx.ref, resumeSessionId: sid, ...(record?.agentId ? { agentId: record.agentId } : {}) } });
             } catch (e) { setCheckpointError(e instanceof Error ? e.message : String(e)); }
             finally { setSaving(false); }
           }}

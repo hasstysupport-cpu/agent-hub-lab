@@ -120,7 +120,7 @@ export interface RunnerConnectedPayload {
   repo: string;
   run_id: number;
   workflow?: string;
-  mode: 'codex' | 'bash' | 'claude' | 'gemini' | 'copilot' | 'opencode';
+  mode: 'codex' | 'bash' | 'claude' | 'gemini' | 'copilot' | 'opencode' | 'pi' | 'cline' | 'kilo' | 'qwen' | 'crush';
   agent: string;
   runner_name?: string;
   cols?: number;

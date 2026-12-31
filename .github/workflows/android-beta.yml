@@ -82,7 +82,7 @@ jobs:
           test -s artifacts/AgentHub-beta.apk
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs artifacts/AgentHub-beta.apk
           "$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging artifacts/AgentHub-beta.apk > artifacts/badging.txt
-          grep -q "package: name='ai.agenthub.app' versionCode='3' versionName='1.0.3'" artifacts/badging.txt
+          grep -q "package: name='ai.agenthub.app' versionCode='4' versionName='1.0.4'" artifacts/badging.txt
           unzip -tq artifacts/AgentHub-beta.apk
           unzip -Z1 artifacts/AgentHub-beta.apk > /tmp/apk-entries.txt
           grep -q '^lib/arm64-v8a/' /tmp/apk-entries.txt

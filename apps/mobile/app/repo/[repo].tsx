@@ -12,7 +12,7 @@ import { relativeTime } from '../../src/components/ui';
 export default function RepoDetails() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const params = useLocalSearchParams<{ repo?: string }>();
+  const params = useLocalSearchParams<{ repo?: string; agentId?: string }>();
   const repoName = decodeURIComponent(params.repo || '');
   const { t } = useI18n();
   const [pat, setPatValue] = useState<string>('');
@@ -155,7 +155,7 @@ export default function RepoDetails() {
             onPress={() =>
               router.push({
                 pathname: '/agent-select',
-                params: { repo: repoName, ref: selectedBranch },
+                params: { repo: repoName, ref: selectedBranch, ...(typeof params.agentId === 'string' ? { agentId: params.agentId } : {}) },
               })
             }
             style={{ marginTop: spacing.xl }}

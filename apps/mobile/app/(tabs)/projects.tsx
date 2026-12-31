@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, FlatList, Linking, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Badge, Button, EmptyState, Row } from '../../src/components/ui';
 import { useI18n } from '../../src/i18n';
@@ -11,6 +11,7 @@ import { relativeTime } from '../../src/components/ui';
 
 export default function Projects() {
   const router = useRouter();
+  const { agentId } = useLocalSearchParams<{ agentId?: string }>();
   const insets = useSafeAreaInsets();
   const { t } = useI18n();
   const [repos, setRepos] = useState<Repo[]>([]);
@@ -99,7 +100,7 @@ export default function Projects() {
           <Button
             title={t('projects_new_repo')}
             variant="secondary"
-            onPress={() => router.push('/repo-new')}
+            onPress={() => router.push({pathname: '/repo-new', params: typeof agentId === 'string' ? {agentId} : {}})}
             style={{ marginBottom: spacing.md }}
           />
           {loading ? <ActivityIndicator color={colors.brand} style={{ marginVertical: spacing.lg }} /> : null}
@@ -122,7 +123,7 @@ export default function Projects() {
           title={item.full_name}
           subtitle={`${item.private ? t('projects_private') : t('projects_public')} · ${t('repo_default_branch')}: ${item.default_branch}${item.language ? ` · ${item.language}` : ''}`}
           right={<Badge text={relativeTime(item.updated_at)} />}
-          onPress={() => router.push(`/repo/${encodeURIComponent(item.full_name)}`)}
+          onPress={() => router.push({pathname: '/repo/[repo]', params: {repo: encodeURIComponent(item.full_name), ...(typeof agentId === 'string' ? {agentId} : {})}})}
         />
       )}
       ItemSeparatorComponent={() => <View style={{ height: 1, backgroundColor: colors.border, opacity: 0.4 }} />}

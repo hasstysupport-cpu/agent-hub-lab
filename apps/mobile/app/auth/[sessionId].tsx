@@ -17,7 +17,9 @@ export default function CodexAuth() {
   const params = useLocalSearchParams<{ sessionId?: string }>();
   const sid = params.sessionId || '';
   const { t, isRTL } = useI18n();
-  const { updateSession } = useSessionStore();
+  const { updateSession, getSession } = useSessionStore();
+  const record = getSession(sid);
+  const nativeOnly = !!record?.agentId && record.agentId !== 'codex';
   const [code, setCode] = useState('');
   const [url, setUrl] = useState('');
   const [state, setState] = useState<'waiting_code' | 'waiting_approval' | 'success' | 'failed'>('waiting_code');
@@ -26,6 +28,7 @@ export default function CodexAuth() {
 
   useEffect(() => {
     if (!sid) return;
+    if (nativeOnly) { router.replace({ pathname: `/terminal/${sid}` }); return; }
     let disposed = false;
     const onEvent = (event: GatewayEvent) => {
       if (disposed) return;
@@ -66,10 +69,11 @@ export default function CodexAuth() {
       disposed = true;
       removeConnectionListener(sid, onEvent);
     };
-  }, [sid, router, updateSession]);
+  }, [sid, router, updateSession, nativeOnly]);
 
   /** The bridge re-runs `codex login --device-auth` and relays a fresh code. */
   const retry = () => {
+    if (nativeOnly) return;
     const conn = getExistingConnection(sid);
     if (!conn) return;
     conn.retryAuth();
@@ -77,6 +81,7 @@ export default function CodexAuth() {
     setFailMessage('');
   };
 
+  if (nativeOnly) return null;
   return (
     <View style={[styles.screen, { paddingTop: insets.top + spacing.md }]}>
       <ScrollView contentContainerStyle={{ paddingHorizontal: spacing.lg, paddingBottom: spacing.xxl }}>

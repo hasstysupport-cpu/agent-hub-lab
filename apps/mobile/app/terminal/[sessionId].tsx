@@ -32,7 +32,6 @@ export default function TerminalScreen() {
   const termRef = useRef<TerminalHandle>(null);
   const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const connStateRef = useRef<ConnState>('connecting');
-  const initialTaskSent = useRef(false);
   const [connState, setConnState] = useState<ConnState>('connecting');
   const [connLabel, setConnLabel] = useState(t('terminal_connecting'));
   const runnerOnlineRef = useRef<boolean | null>(null);
@@ -179,7 +178,6 @@ export default function TerminalScreen() {
   useEffect(() => {
     if (!sid) return;
     let disposed = false;
-    let waitForAgent: ReturnType<typeof setInterval> | null = null;
     const listener = (event: GatewayEvent) => { if (!disposed) handleEvent(event); };
     (async () => {
       try {
@@ -190,31 +188,17 @@ export default function TerminalScreen() {
         const size = lastSize.current;
         if (size) conn.sendResize(size.cols, size.rows);
         conn.connect();
-        // Existing initial-task behavior is retained; do not add a new automatic
-        // command path until a durable per-session send marker exists.
-        if (record?.initialTask) {
-          waitForAgent = setInterval(() => {
-            if (!disposed && !initialTaskSent.current && agentStarted && connStateRef.current === 'open') {
-              initialTaskSent.current = true;
-              conn.sendInput(`${record.initialTask}\r`);
-            }
-            if (disposed || initialTaskSent.current) {
-              if (waitForAgent) clearInterval(waitForAgent);
-              waitForAgent = null;
-            }
-          }, 1500);
-        }
+        // Reviewed task text is only copied by the user; never injected into a provider login.
       } catch (e) {
         if (!disposed) setConnLabel(e instanceof Error ? e.message : String(e));
       }
     })();
     return () => {
       disposed = true;
-      if (waitForAgent) clearInterval(waitForAgent);
       removeConnectionListener(sid, listener);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sid, record?.initialTask]);
+  }, [sid]);
 
   // ---- Android back: leave fullscreen first, then confirm exit ----
   useEffect(() => {
@@ -436,7 +420,7 @@ export default function TerminalScreen() {
               <Text style={styles.headerTitle} numberOfLines={1}>{repoName}</Text>
               {record?.ref ? <View style={styles.branchLine}><GitBranch size={12} color={colors.textMuted} /><Text style={styles.branchLabel} numberOfLines={1}>{record.ref}</Text></View> : null}
             </View>
-            {codeReady ? <Pressable onPress={() => openSession('auth')} style={styles.iconButton} accessibilityRole="button" accessibilityLabel={label('Optional device-code sign-in help', 'مساعدة اختيارية لتسجيل الدخول بكود الجهاز')}>
+            {codeReady && (!record?.agentId || record.agentId === 'codex') ? <Pressable onPress={() => openSession('auth')} style={styles.iconButton} accessibilityRole="button" accessibilityLabel={label('Optional device-code sign-in help', 'مساعدة اختيارية لتسجيل الدخول بكود الجهاز')}>
               <KeyRound size={19} color={colors.brand} />
               <View style={styles.noticeDot} />
             </Pressable> : null}
@@ -446,7 +430,7 @@ export default function TerminalScreen() {
           </View>
           <View style={styles.headerMeta}>
             <View style={styles.statePill}><View style={[styles.stateDot, { backgroundColor: statusColor }]} /><Text style={styles.stateLabel} numberOfLines={1}>{displayConnLabel}</Text></View>
-            {canControl && agentStarted ? <Text style={[styles.metaText, { color: colors.success }]}>{label('Agent live', 'الوكيل شغال')}</Text> : null}
+            {canControl && agentStarted ? <Text style={[styles.metaText, { color: colors.success }]}>{label('Native interface active', 'واجهة الوكيل متصلة')}</Text> : null}
             <Text style={styles.modeLabel}>{readable ? label('READABLE', 'قراءة') : ptyLabel}</Text>
           </View>
         </View>
@@ -536,7 +520,7 @@ export default function TerminalScreen() {
                 <ToolRow icon={<TerminalSquare size={20} color={colors.brand} />} title={label('Display mode', 'وضع العرض')} subtitle={label('Select terminal, conversation or an available IDE view', 'اختر الطرفية أو المحادثة أو واجهة IDE متاحة')} onPress={withTools(() => openSession('display-mode'))} disabled={!sid} />
                 <ToolRow icon={<Info size={20} color={colors.brand} />} title={label('Session details', 'تفاصيل الجلسة')} subtitle={label('Repository, branch, run and session status', 'المستودع والفرع وحالة التشغيل')} onPress={withTools(() => openSession('session-details'))} disabled={!sid} />
                 <ToolRow icon={<GitBranch size={20} color={colors.brand} />} title={label('Changes', 'التغييرات')} subtitle={label('Inspect files and the diff before publishing', 'راجع الملفات والفروق قبل النشر')} onPress={withTools(() => openSession('changes'))} disabled={!sid} />
-                {codeReady ? <ToolRow icon={<KeyRound size={20} color={colors.brand} />} title={label('Optional device-code sign-in help', 'مساعدة اختيارية لتسجيل الدخول بكود الجهاز')} subtitle={label('Available only because Codex requested a device code', 'ظهر لأن Codex طلب كود تسجيل دخول')} onPress={withTools(() => openSession('auth'))} disabled={!sid} /> : null}
+                {codeReady && (!record?.agentId || record.agentId === 'codex') ? <ToolRow icon={<KeyRound size={20} color={colors.brand} />} title={label('Optional device-code sign-in help', 'مساعدة اختيارية لتسجيل الدخول بكود الجهاز')} subtitle={label('Available only because Codex requested a device code', 'ظهر لأن Codex طلب كود تسجيل دخول')} onPress={withTools(() => openSession('auth'))} disabled={!sid} /> : null}
               </View>
               <Text style={styles.sheetSection}>{label('DISPLAY', 'العرض')}</Text>
               <View style={styles.toolList}>
@@ -547,6 +531,7 @@ export default function TerminalScreen() {
               <Text style={styles.sheetSection}>{label('INPUT & CLIPBOARD', 'الإدخال والحافظة')}</Text>
               <View style={styles.toolList}>
                 <ToolRow icon={<KeyboardIcon size={20} color={colors.brand} />} title={label('Show keyboard', 'إظهار لوحة المفاتيح')} subtitle={label('Type complete text, including Arabic and IME', 'اكتب نص كامل بما فيه العربي')} onPress={withTools(showKeyboard)} disabled={!canControl} />
+                {record?.initialTask ? <ToolRow icon={<Copy size={20} color={colors.brand}/>} title={label('Copy reviewed task', 'نسخ المهمة التي راجعتها')} subtitle={label('Paste it yourself after the agent is signed in', 'الصقها بنفسك بعد تسجيل الدخول إلى الوكيل')} onPress={withTools(() => { void setStringAsync(record.initialTask || '').catch(() => undefined); })} /> : null}
                 <ToolRow icon={<Copy size={20} color={colors.brand} />} title={label('Copy selection', 'نسخ النص المحدد')} subtitle={label('Use Select mode, drag, then copy', 'اضغط تحديد واسحب وبعدها انسخ')} onPress={withTools(() => copySelection('selection'))} disabled={readable} />
                 <ToolRow icon={<Copy size={20} color={colors.brand} />} title={label('Copy visible text', 'نسخ النص الظاهر')} subtitle={label('Copy the current viewport without selecting', 'انسخ الشاشة الحالية بدون تحديد')} onPress={withTools(() => copySelection('visible'))} disabled={readable} />
                 <ToolRow icon={<ClipboardPaste size={20} color={colors.brand} />} title={t('paste')} subtitle={label('Paste into the connected terminal', 'لصق في الطرفية المتصلة')} onPress={withTools(pasteFromClipboard)} disabled={!canControl} />

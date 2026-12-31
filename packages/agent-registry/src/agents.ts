@@ -297,20 +297,20 @@ const CORE_AGENTS = {
   pi: {
     id: 'pi',
     name: 'Pi Coding Agent',
-    vendor: 'badlogic',
+    vendor: 'Earendil',
     description: 'Minimal coding agent with session management.',
-    website: 'https://github.com/badlogic/pi-mono',
-    repository: 'https://github.com/badlogic/pi-mono',
+    website: 'https://github.com/earendil-works/pi',
+    repository: 'https://github.com/earendil-works/pi',
     binary: 'pi',
     osSupport: {
-      linux: { status: 'experimental', note: untested('Linux') },
+      linux: { status: 'experimental', note: 'Native startup verified on Linux Node 24; model authentication not tested.' },
       macos: { status: 'experimental', note: untested('macOS') },
       windows: { status: 'experimental', note: untested('Windows') },
     },
     install: {
-      linux: { ...NPM('@mariozechner/pi-coding-agent'), verifyArgs: ['--version'] },
-      macos: { ...NPM('@mariozechner/pi-coding-agent'), verifyArgs: ['--version'] },
-      windows: { ...NPM('@mariozechner/pi-coding-agent'), verifyArgs: ['--version'] },
+      linux: { command: 'npm', args: ['install', '-g', '--ignore-scripts', '@earendil-works/pi-coding-agent@1.12.0'], verifyArgs: ['--version'] },
+      macos: { command: 'npm', args: ['install', '-g', '--ignore-scripts', '@earendil-works/pi-coding-agent@1.12.0'], verifyArgs: ['--version'] },
+      windows: { command: 'npm', args: ['install', '-g', '--ignore-scripts', '@earendil-works/pi-coding-agent@1.12.0'], verifyArgs: ['--version'] },
     },
     launch: {
       linux: { command: 'pi', args: [] },
@@ -324,7 +324,7 @@ const CORE_AGENTS = {
     },
     displayModes: ['terminal', 'acp'],
     defaultDisplayMode: 'terminal',
-    limitations: ['ACP mode is not wired into the app yet.'],
+    limitations: ['Node.js >=22.19 is required. Model provider authentication is separate; ACP mode is not wired into the app.'],
   },
 
   openhands: {

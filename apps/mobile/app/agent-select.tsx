@@ -4,10 +4,9 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChevronLeft, FolderGit2, TerminalSquare, BookOpen } from 'lucide-react-native';
 import { Button } from '../src/components/ui';
-import { AGENT_CATALOG } from '@agenthub/catalog';
 import { EnvironmentMark } from '../src/components/mark';
 import { ToolDirectory } from '../src/catalog/ToolDirectory';
-import { taskRouteFor } from '../src/catalog/readiness';
+import { launchableAgent, taskRouteFor } from '../src/catalog/readiness';
 import { useI18n } from '../src/i18n';
 import { colors, fonts, radius, spacing, typeScale } from '../src/theme';
 
@@ -19,13 +18,13 @@ function readRepo(value?: string) {
 export default function AgentSelect() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const params = useLocalSearchParams<{ repo?: string; ref?: string }>();
+  const params = useLocalSearchParams<{ repo?: string; ref?: string; agentId?: string }>();
   const repo = readRepo(params.repo);
   const ref = typeof params.ref === 'string' ? params.ref : '';
   const { t, isRTL } = useI18n();
   const launchableProject = Boolean(repo.trim() && ref.trim());
-  const codex = AGENT_CATALOG.find(item => item.id === 'codex-cli');
-  const route = codex ? taskRouteFor(codex, repo, ref) : null;
+  const preferred = launchableAgent(params.agentId);
+  const route = preferred ? taskRouteFor(preferred, repo, ref) : null;
   const guideFor = (id: string) => router.push({ pathname: '/catalog/agents/[id]', params: { id, repo, ref } });
 
   return (
@@ -51,15 +50,15 @@ export default function AgentSelect() {
         {launchableProject ? <>
           <View style={[styles.detailRow, isRTL && styles.reverse]}><Text style={styles.label}>{t('task_branch')}</Text><Text style={styles.value}>{ref}</Text></View>
           <View style={[styles.detailRow, isRTL && styles.reverse]}><View style={styles.envLabel}><EnvironmentMark id="linux" /><Text style={styles.label}>{t('agent_env')}</Text></View><Text style={styles.value}>{t('agent_env_value')}</Text></View>
-        </> : <Button title={isRTL ? 'اختر المشروع والفرع' : 'Choose project & branch'} onPress={() => router.push('/(tabs)/projects')} />}
-        {route ? <Button title={isRTL ? 'متابعة باستخدام Codex' : 'Continue with Codex'} onPress={() => router.push(route)} icon={<TerminalSquare size={18} color={colors.bg} />} /> : null}
-        {codex ? <Button title={isRTL ? 'دليل التثبيت والتشغيل' : 'Install & launch guide'} variant="secondary" onPress={() => guideFor(codex.id)} icon={<BookOpen size={18} color={colors.brand}/>}/> : null}
+        </> : <Button title={isRTL ? 'اختر المشروع والفرع' : 'Choose project & branch'} onPress={() => router.push({pathname: '/(tabs)/projects', params: route?.params.agentId ? { agentId: route.params.agentId } : typeof params.agentId === 'string' ? { agentId: params.agentId } : {} })} />}
+        {route ? <Button title={isRTL ? `متابعة باستخدام ${preferred?.name}` : `Continue with ${preferred?.name}`} onPress={() => router.push(route)} icon={<TerminalSquare size={18} color={colors.bg} />} /> : null}
+        {preferred ? <Button title={isRTL ? 'دليل التثبيت والتشغيل' : 'Install & launch guide'} variant="secondary" onPress={() => guideFor(preferred.id)} icon={<BookOpen size={18} color={colors.brand}/>}/> : null}
         <View style={[styles.notice, isRTL && styles.reverse]}>
           <TerminalSquare size={17} color={colors.brand} />
-          <Text style={[styles.noticeText, isRTL && styles.rtl]}>{isRTL ? 'مسار Codex CLI هو الوحيد المتصل حالياً؛ الأدوات الأخرى في الدليل للتقييم.' : 'Codex is the connected launch route. Other tools are listed for discovery and verification.'}</Text>
+          <Text style={[styles.noticeText, isRTL && styles.rtl]}>{isRTL ? 'اختر وكيلاً من المسارات المتصلة. التشغيل التجريبي يتطلب موافقتك، وتسجيل الدخول يتم داخل واجهة الوكيل.' : 'Choose a connected agent. Experimental launch requires your opt-in, and sign-in stays inside the original agent interface.'}</Text>
         </View>
       </View>
-      <ToolDirectory isRTL={isRTL} onDetails={item => guideFor(item.id)} initialEvidence="all" />
+      <ToolDirectory isRTL={isRTL} onDetails={item => guideFor(item.id)} onLaunch={launchableProject ? item => { const selected = taskRouteFor(item, repo, ref); if (selected) router.push(selected); } : undefined} initialEvidence="all" />
     </ScrollView>
   );
 }

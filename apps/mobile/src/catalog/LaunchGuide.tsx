@@ -24,18 +24,19 @@ export function LaunchGuide({ item, isRTL, repo, ref }: { item: AgentCatalogItem
   const steps = ready ? [
     [copy('Connect your GitHub account', 'اربط حساب GitHub'), copy('Choose a repository and its actual branch. You need access and permission to dispatch Actions.', 'اختر مستودعاً وفرعه الفعلي. تحتاج صلاحية الوصول وتشغيل Actions.')],
     [copy('Install the runner workflow', 'ثبّت ملف تشغيل الجلسة'), copy('On the next screen, check the selected branch and tap Install or Upgrade runner workflow when needed. You approve any file change before launch. Actions must be enabled.', 'في الشاشة التالية افحص الفرع المختار واضغط تثبيت أو تحديث ملف التشغيل عند الحاجة. توافق على أي تغيير قبل البدء. يجب تفعيل Actions.')],
-    [copy('Review and launch Codex', 'راجع وشغّل Codex'), copy('Review your task before starting the job. The runner installs Codex CLI on Ubuntu. Open the genuine Codex terminal and choose an available sign-in method there.', 'راجع مهمتك قبل بدء التشغيل. يثبّت المشغّل Codex CLI على Ubuntu. افتح طرفية Codex الأصلية واختر طريقة تسجيل الدخول المتاحة بنفسك.')],
+    [copy(`Review and launch ${item.name}`, `راجع وشغّل ${item.name}`), copy(`Review your task before starting the job. The runner installs ${item.name} on Ubuntu and opens its original terminal. Choose a supported sign-in method there; any provider account or usage requirements still apply.`, `راجع مهمتك قبل بدء التشغيل. يثبّت المشغّل ${item.name} على Ubuntu ويفتح طرفيته الأصلية. اختر طريقة تسجيل الدخول المتاحة، مع مراعاة شروط الحساب والاستخدام.`)],
   ] : [
     [copy('Read the official setup instructions', 'اقرأ تعليمات التثبيت الرسمية'), copy('Check supported operating systems, requirements, account eligibility and provider charges.', 'راجع أنظمة التشغيل المدعومة والمتطلبات وأهلية الحساب وتكاليف المزوّد.')],
     [copy('Use the supported provider environment', 'استخدم بيئة المزوّد المدعومة'), copy('Follow the vendor instructions outside Agent Hub. Do not paste credentials or install commands into an unrelated Codex session.', 'اتبع تعليمات المزوّد خارج Agent Hub. لا تضع بيانات الدخول أو أوامر التثبيت في جلسة Codex غير مرتبطة.')],
   ];
   const reference = plan.action === 'reference-only';
+  const workspace = plan.workspace;
   return <View style={[styles.card, ready && styles.ready]} accessibilityLabel={copy('Install and launch guide', 'دليل التثبيت والتشغيل')}>
     <View style={[styles.heading, rowDirection]}>
       <View style={styles.icon}><BookOpen size={22} color={colors.brand}/></View>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={[styles.title, rtlText]}>{copy('Install & launch', 'التثبيت والتشغيل')}</Text>
-        <Text style={[styles.subtitle, rtlText]}>{ready ? copy('Connected Codex workflow', 'مسار Codex المتصل') : reference ? copy('Reference only · retired or unavailable', 'مرجع فقط · متوقف أو غير متاح') : copy('Not launchable in this app yet', 'لا يمكن تشغيله من التطبيق حالياً')}</Text>
+        <Text style={[styles.subtitle, rtlText]}>{ready ? (plan.readiness.reason === 'codex' ? copy('Connected Codex workflow', 'مسار Codex المتصل') : copy('Experimental native launch · explicit opt-in', 'تشغيل أصلي تجريبي · يحتاج موافقتك')) : reference ? copy('Reference only · retired or unavailable', 'مرجع فقط · متوقف أو غير متاح') : workspace ? copy('Separate provider-hosted workspace', 'مساحة عمل خارجية لدى المزوّد') : copy('Not launchable in this app yet', 'لا يمكن تشغيله من التطبيق حالياً')}</Text>
       </View>
     </View>
     {ready ? <>
@@ -45,9 +46,15 @@ export function LaunchGuide({ item, isRTL, repo, ref }: { item: AgentCatalogItem
       </View> : null}
       <Button title={plan.route ? copy('Review task & continue', 'راجع المهمة وتابع') : copy('Choose project & branch', 'اختر المشروع والفرع')} onPress={() => {
         if (plan.route) router.push(plan.route);
-        else router.push('/(tabs)/projects');
+        else if (plan.readiness.mode) router.push({pathname: '/(tabs)/projects', params: { agentId: plan.readiness.mode }});
       }} icon={plan.route ? <TerminalSquare size={18} color={colors.bg}/> : <FolderGit2 size={18} color={colors.bg}/>}/>
     </> : null}
+    {workspace ? <>
+      <Button title={copy('Open official workspace', 'افتح مساحة العمل الرسمية')} variant="secondary" onPress={() => void open(workspace.url)} icon={<ExternalLink size={17} color={colors.brand}/>}/>
+      <Text style={[styles.description, rtlText]}>{copy('Opens the vendor in your browser. Agent Hub does not send this repository, branch, task or account credentials. Review any login, import, authorization and charges there yourself.', 'يفتح موقع المزوّد في المتصفح. لن يرسل Agent Hub مستودعك أو فرعك أو مهمتك أو بيانات دخولك. راجع تسجيل الدخول والاستيراد والأذونات والتكلفة بنفسك.')}</Text>
+      <Button title={copy('Workspace help', 'دليل مساحة العمل')} variant="secondary" onPress={() => void open(workspace.source)}/>
+    </> : null}
+    {ready && plan.readiness.reason !== 'codex' ? <Text style={[styles.blocked, rtlText]}>{copy('This runner supports an experimental native startup path. Sign-in and inference are not verified here; provider plans or API costs may apply.', 'المشغّل يدعم مسار بدء أصلي تجريبي. لم يُتحقق من تسجيل الدخول أو توليد النتائج هنا؛ قد تحتاج خطة اشتراك أو رسوم API.')}</Text> : null}
     {!reference && steps.map(([title, description], index) => <View key={index} style={[styles.step, rowDirection]}>
       <View style={styles.number}><Text style={styles.numberText}>{index + 1}</Text></View>
       <View style={{ flex: 1, minWidth: 0, gap: spacing.xs }}>

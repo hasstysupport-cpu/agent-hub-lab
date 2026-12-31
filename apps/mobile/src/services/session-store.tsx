@@ -7,6 +7,7 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { File, Paths } from 'expo-file-system';
 import { v4 as uuid } from './uuid';
+import type { MobileAgentId } from '../catalog/mobile-launch';
 import type { DisplayMode } from './display-modes';
 import { sessionRecordMetadata } from './session-record-metadata';
 
@@ -14,6 +15,8 @@ export interface SessionRecord {
   sid: string;
   repo: string;
   ref: string;
+  /** Selected native CLI mode; older records predate agent selection. */
+  agentId?: MobileAgentId;
   createdAt: number;
   endedAt?: number;
   phase: 'pending' | 'runner_connected' | 'authenticating' | 'active' | 'closed' | 'expired';
