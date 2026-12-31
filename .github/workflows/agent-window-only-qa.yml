@@ -1,0 +1,168 @@
+name: Agent window only QA
+on:
+  push:
+    branches: [qa/agent-window-only-2026-12-31]
+    paths: [.github/workflows/agent-window-only-qa.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  local-window-qa:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - name: Install official native application and QA tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xauth x11-utils xdotool python3-xlib python3-pil imagemagick geany dbus-x11 iproute2
+          D="$RUNNER_TEMP/window-qa"
+          mkdir -p "$D/artifacts"
+          url=https://github.com/anomalyco/opencode/releases/download/v2.7.0
+          curl -fLsS --retry 2 --max-time 90 "$url/SHA256SUMS" -o "$D/SHA256SUMS"
+          echo "9041b95e3b0dd6064143e785a2fe2d286ff957748ddf85667cc4bc3c5588e8ef  $D/SHA256SUMS" | sha256sum -c -
+          grep -Fx '91dabb70d54d4887b5c7f693d7dcdf5ecae32eb41dcb1ee5bc9e5fbbcd4bfc77  opencode-desktop-linux-amd64.deb' "$D/SHA256SUMS"
+          curl -fLsS --retry 2 --max-time 110 "$url/opencode-desktop-linux-amd64.deb" -o "$D/opencode-desktop-linux-amd64.deb"
+          echo "91dabb70d54d4887b5c7f693d7dcdf5ecae32eb41dcb1ee5bc9e5fbbcd4bfc77  $D/opencode-desktop-linux-amd64.deb" | sha256sum -c -
+          sudo apt-get install -y "$D/opencode-desktop-linux-amd64.deb"
+          pkg=$(dpkg-deb -f "$D/opencode-desktop-linux-amd64.deb" Package)
+          dpkg-query -W "$pkg" geany
+          dpkg -L "$pkg" > "$D/package-files.txt"
+      - name: Actual isolated application window and confined input
+        shell: bash
+        run: |
+          set -euo pipefail
+          D="$RUNNER_TEMP/window-qa"
+          mkdir -p "$D/home" "$D/runtime" "$D/artifacts" "$D/project"
+          chmod 700 "$D/runtime"
+          cat > "$D/test.py" <<'PY'
+          import pathlib, sys, subprocess, time, json, shlex, hashlib, os, signal
+          from Xlib import display
+          from PIL import Image
+          R=pathlib.Path(sys.argv[1]); OUT=R/'artifacts'; W=R/'project'
+          D=display.Display(); screen=D.screen(); xr=screen.root
+          procs=[]
+          result={'test_only':True,'network_namespace':'loopback only','native_opencode_window':False,'native_opencode_keyboard_ui_changed':False,'native_opencode_pointer_ui_changed':False,'editor_window':False,'pointer_keyboard_saved':False,'wrong_window_rejected':False,'focus_mismatch_rejected':False,'outside_coordinates_rejected':False,'occlusion_rejected':False,'untargeted_file_unchanged':False,'full_desktop_captured':False,'no_remote_service':True}
+          def run(*cmd): return subprocess.check_output(cmd,text=True,stderr=subprocess.STDOUT,timeout=12).strip()
+          def spawn(argv):
+              log=open(R/'app.log','a'); p=subprocess.Popen(argv,cwd=W,stdout=log,stderr=subprocess.STDOUT,start_new_session=True); log.close(); procs.append(p); return p
+          def wait_window(name,seconds=30):
+              end=time.monotonic()+seconds
+              while time.monotonic()<end:
+                  try:
+                      for i in run('xdotool','search','--onlyvisible','--name',name).splitlines():
+                          g=win(int(i)).get_geometry()
+                          if g.width>=250 and g.height>=160: return int(i)
+                  except Exception: pass
+                  time.sleep(.4)
+              raise RuntimeError('No actual native window matching '+name)
+          def win(wid): return D.create_resource_object('window',wid)
+          def ancestor(w,wid):
+              for _ in range(16):
+                  if not hasattr(w,'id'): return False
+                  if w.id==wid: return True
+                  if w.id==xr.id: return False
+                  try: w=w.query_tree().parent
+                  except Exception: return False
+              return False
+          def focus(wid): return ancestor(D.get_input_focus().focus,wid)
+          def image(wid,label):
+              assert wid!=xr.id
+              g=win(wid).get_geometry(); p=OUT/(label+'.png')
+              run('import','-silent','-window',str(wid),str(p))
+              im=Image.open(p).convert('RGB')
+              assert im.size==(g.width,g.height), (im.size,g.width,g.height)
+              assert im.size!=(screen.width_in_pixels,screen.height_in_pixels)
+              assert sum(b-a for a,b in im.getextrema())>40
+              return hashlib.sha256(im.tobytes()).hexdigest(),list(im.size)
+          def click(target,requested,x,y):
+              # Local XTest on disposable X server, not atomic shared-host input.
+              if requested!=target or not (0<=x<1 and 0<=y<1): return False
+              g=win(target).get_geometry()
+              p=dict(line.split('=',1) for line in run('xdotool','getwindowgeometry','--shell',str(target)).splitlines() if '=' in line)
+              px=int(p['X'])+int(x*g.width); py=int(p['Y'])+int(y*g.height)
+              if not (0<=px<screen.width_in_pixels and 0<=py<screen.height_in_pixels): return False
+              run('xdotool','mousemove','--sync',str(px),str(py)); D.sync()
+              if not ancestor(xr.query_pointer().child,target): return False
+              run('xdotool','click','1'); return True
+          def type_text(target,requested,value):
+              if requested!=target or not focus(target) or len(value)>256 or not value.isprintable(): return False
+              run('xdotool','type','--clearmodifiers','--delay','12',value); return True
+          def key(target,requested,k):
+              if requested!=target or not focus(target) or k not in ('ctrl+End','ctrl+s','ctrl+comma'): return False
+              run('xdotool','key','--clearmodifiers',k); return True
+          def place(wid,x,y,w,h):
+              run('xdotool','windowmove',str(wid),str(x),str(y)); run('xdotool','windowsize',str(wid),str(w),str(h)); time.sleep(.5)
+          try:
+              # Official native OpenCode. No provider login or prompt submission.
+              try:
+                  desktop=next(pathlib.Path(p) for p in (R/'package-files.txt').read_text().splitlines() if p.endswith('.desktop') and pathlib.Path(p).is_file())
+                  cmd=next(line[5:] for line in desktop.read_text().splitlines() if line.startswith('Exec='))
+                  args=[x for x in shlex.split(cmd) if not x.startswith('%')]
+                  assert args and not any('http' in x for x in args)
+                  app=spawn(args); oc=wait_window('OpenCode|opencode',50); place(oc,40,40,1000,720); time.sleep(2)
+                  before,size=image(oc,'opencode-native-window-before'); result['native_opencode_window']=True; result['opencode_window_size']=size
+                  run('xdotool','windowfocus','--sync',str(oc))
+                  if key(oc,oc,'ctrl+comma'):
+                      time.sleep(1.2); after,_=image(oc,'opencode-native-window-after-key')
+                      result['native_opencode_keyboard_ui_changed']=before!=after
+                      if click(oc,oc,.5,.18):
+                          time.sleep(.7); current,_=image(oc,'opencode-native-window-after-click')
+                          result['native_opencode_pointer_ui_changed']=current!=after
+                  try: os.killpg(app.pid,signal.SIGTERM)
+                  except ProcessLookupError: pass
+                  time.sleep(.8)
+              except Exception as e: result['opencode_capture_error']=type(e).__name__+': '+str(e)[:180]
+              # Deterministic native coding editor real file entry, no simulated UI.
+              a=W/'qa-target.py'; b=W/'qa-other.py'
+              a.write_text('# Agent Hub local editor smoke\n'); b.write_text('# unrelated window must remain unchanged\n')
+              original=b.read_bytes()
+              spawn(['geany','-i',str(a)]); target=wait_window('qa-target.py',15); place(target,10,20,700,600)
+              spawn(['geany','-i',str(b)]); other=wait_window('qa-other.py',15); assert other!=target; place(other,750,20,650,600)
+              before,size=image(target,'native-editor-before'); result['editor_window']=True; result['editor_window_size']=size
+              run('xdotool','windowfocus','--sync',str(other))
+              result['wrong_window_rejected']=not click(target,other,.5,.5) and not type_text(target,other,'NEVER')
+              result['focus_mismatch_rejected']=not type_text(target,target,'NEVER')
+              result['outside_coordinates_rejected']=not click(target,target,1.01,.5) and not click(target,target,-.1,.5)
+              place(other,200,100,650,600); run('xdotool','windowraise',str(other)); D.sync()
+              result['occlusion_rejected']=not click(target,target,.55,.32)
+              place(other,750,20,650,600)
+              run('xdotool','windowraise',str(target)); run('xdotool','windowfocus','--sync',str(target))
+              assert click(target,target,.55,.32)
+              assert focus(target) and key(target,target,'ctrl+End')
+              assert type_text(target,target,'# WINDOW_SCOPED_QA_MARKER')
+              assert key(target,target,'ctrl+s'); time.sleep(.7)
+              assert '# WINDOW_SCOPED_QA_MARKER' in a.read_text()
+              after,_=image(target,'native-editor-after'); assert before!=after
+              result['pointer_keyboard_saved']=True
+              result['untargeted_file_unchanged']=b.read_bytes()==original
+              assert all(result[k] for k in ('editor_window','pointer_keyboard_saved','wrong_window_rejected','focus_mismatch_rejected','outside_coordinates_rejected','occlusion_rejected','untargeted_file_unchanged'))
+              assert result['native_opencode_window'], 'OpenCode native capture failed; editor evidence separate.'
+          finally:
+              for p in procs:
+                  try: os.killpg(p.pid,signal.SIGTERM)
+                  except ProcessLookupError: pass
+              for p in procs:
+                  try: p.wait(timeout=3)
+                  except subprocess.TimeoutExpired:
+                      try: os.killpg(p.pid,signal.SIGKILL)
+                      except ProcessLookupError: pass
+              (OUT/'result.json').write_text(json.dumps(result,indent=2)+'\n'); print(json.dumps(result,sort_keys=True))
+          PY
+          # Isolated loopback-only network namespace; no PAT, account or provider credentials.
+          sudo unshare --net -- bash -c '
+            set -e
+            ip link set lo up
+            exec runuser -u "$1" -- env -i HOME="$2/home" XDG_RUNTIME_DIR="$2/runtime" XDG_CONFIG_HOME="$2/home/config" XDG_DATA_HOME="$2/home/data" PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 USER="$1" LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 OPENCODE_DISABLE_AUTOUPDATE=1 timeout 180s dbus-run-session -- xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" /usr/bin/python3 "$2/test.py" "$2"
+          ' shell "$USER" "$D"
+      - name: Upload only test project application window images and result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: application-window-only-qa
+          path: |
+            ${{ runner.temp }}/window-qa/artifacts/*.png
+            ${{ runner.temp }}/window-qa/artifacts/result.json
+          retention-days: 3
+          if-no-files-found: warn
