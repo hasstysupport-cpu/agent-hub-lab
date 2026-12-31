@@ -35,13 +35,22 @@ jobs:
           npm --prefix apps/mobile run typecheck
       - name: Prepare official Android SDK
         run: |
-          sudo rm -rf /usr/local/lib/android/sdk/ndk /usr/local/lib/android/sdk/emulator /usr/local/lib/android/sdk/system-images /usr/share/dotnet /usr/local/graalvm /opt/ghc /usr/share/swift || true
-          df -h /
+          SDK="$RUNNER_TEMP/agenthub-android-sdk"
+          mkdir -p "$SDK/cmdline-tools" "$RUNNER_TEMP/agenthub-sdk-tools"
+          curl -fL --retry 2 https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip -o "$RUNNER_TEMP/agenthub-sdk-tools.zip"
+          echo "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583  $RUNNER_TEMP/agenthub-sdk-tools.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/agenthub-sdk-tools.zip" -d "$RUNNER_TEMP/agenthub-sdk-tools"
+          mv "$RUNNER_TEMP/agenthub-sdk-tools/cmdline-tools" "$SDK/cmdline-tools/latest"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "$SDK/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+          MANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
           set +o pipefail
-          yes | sdkmanager --licenses >/dev/null
+          yes | "$MANAGER" --sdk_root="$SDK" --licenses >/dev/null
           set -o pipefail
-          sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006" "cmake;3.22.1" "platform-tools"
-          free -m
+          "$MANAGER" --sdk_root="$SDK" "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006" "cmake;3.22.1" "platform-tools"
+          df -h /; free -m
       - name: Native Android prebuild
         working-directory: apps/mobile
         env:
@@ -89,6 +98,28 @@ jobs:
         with:
           name: agent-hub-android-beta
           path: artifacts
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install official SDK tools for emulator
+        run: |
+          SDK="$RUNNER_TEMP/agenthub-android-sdk"
+          mkdir -p "$SDK/cmdline-tools" "$RUNNER_TEMP/agenthub-sdk-tools"
+          curl -fL --retry 2 https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip -o "$RUNNER_TEMP/agenthub-sdk-tools.zip"
+          echo "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583  $RUNNER_TEMP/agenthub-sdk-tools.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/agenthub-sdk-tools.zip" -d "$RUNNER_TEMP/agenthub-sdk-tools"
+          mv "$RUNNER_TEMP/agenthub-sdk-tools/cmdline-tools" "$SDK/cmdline-tools/latest"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "$SDK/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+          MANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          set +o pipefail
+          yes | "$MANAGER" --sdk_root="$SDK" --licenses >/dev/null
+          set -o pipefail
+          "$MANAGER" --sdk_root="$SDK" "platform-tools" "emulator" "platforms;android-34" "system-images;android-34;default;x86_64"
+          echo "$SDK/emulator" >> "$GITHUB_PATH"
       - name: Enable documented KVM permissions
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
