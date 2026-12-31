@@ -46,6 +46,8 @@ export default function TerminalScreen() {
   const changeDraft = (text: string) => { draftRef.current = text; setDraft(text); };
   const [copyStatus, setCopyStatus] = useState('');
   const [fullscreen, setFullscreen] = useState(false);
+  const [shortcutsVisible, setShortcutsVisible] = useState(true);
+  const [fullscreenShortcuts, setFullscreenShortcuts] = useState(false);
   const [toolsVisible, setToolsVisible] = useState(false);
   const [ctrlActive, setCtrlActive] = useState(false);
   const ctrlRef = useRef(false);
@@ -263,7 +265,7 @@ export default function TerminalScreen() {
 
   // ---- terminal size → same remote PTY ----
   const onSize = useCallback((cols: number, rows: number) => {
-    if (cols < 10 || rows < 4) return;
+    if (!Number.isInteger(cols) || !Number.isInteger(rows) || cols < 10 || cols > 400 || rows < 4 || rows > 200) return;
     lastSize.current = { cols, rows };
     getExistingConnection(sid)?.sendResize(cols, rows);
   }, [sid]);
@@ -477,7 +479,7 @@ export default function TerminalScreen() {
     <View style={[styles.screen, fullscreen ? { paddingTop: insets.top } : null]}>
       {/* Compact, two-level header: repository, branch, connection and tools. */}
       {!fullscreen ? (
-        <View style={[styles.header, { paddingTop: insets.top + spacing.sm }]}>
+        <View style={[styles.header, { paddingTop: insets.top }]}>
           <View style={styles.headerMain}>
             <Pressable style={styles.iconButton} accessibilityRole="button" accessibilityLabel={label('Back to sessions', 'الرجوع للجلسات')} onPress={returnToSessions}>
               <ChevronLeft size={22} color={colors.textSecondary} />
@@ -485,21 +487,15 @@ export default function TerminalScreen() {
             <View style={styles.terminalMark}><TerminalSquare size={20} color={colors.brand} /></View>
             <View style={styles.headerText}>
               <Text style={styles.headerTitle} numberOfLines={1}>{repoName}</Text>
-              {record?.ref ? <View style={styles.branchLine}><GitBranch size={12} color={colors.textMuted} /><Text style={styles.branchLabel} numberOfLines={1}>{record.ref}</Text></View> : null}
+              <View style={styles.branchLine}>{record?.ref ? <GitBranch size={11} color={colors.textMuted} /> : null}<Text style={styles.branchLabel} numberOfLines={1}>{[record?.ref, readable ? label('READABLE', 'قراءة') : ptyLabel, canControl && agentStarted ? label('Live agent', 'وكيل متصل') : null].filter(Boolean).join(' · ')}</Text></View>
             </View>
             {codeReady && (!record?.agentId || record.agentId === 'codex') ? <Pressable onPress={() => openSession('auth')} style={styles.iconButton} accessibilityRole="button" accessibilityLabel={label('Optional device-code sign-in help', 'مساعدة اختيارية لتسجيل الدخول بكود الجهاز')}>
               <KeyRound size={19} color={colors.brand} />
               <View style={styles.noticeDot} />
             </Pressable> : null}
-            <Pressable onPress={openTools} style={styles.toolTrigger} accessibilityRole="button" accessibilityLabel={toolsTitle}>
-              <Settings2 size={17} color={colors.brand} /><Text style={styles.toolTriggerText}>{label('Tools', 'الأدوات')}</Text>
-            </Pressable>
+            <View style={[styles.statePill, { flex: 0, maxWidth: 112 }]}><View style={[styles.stateDot, { backgroundColor: statusColor }]} /><Text numberOfLines={1} style={styles.stateLabel}>{displayConnLabel}</Text></View>
           </View>
-          <View style={styles.headerMeta}>
-            <View style={styles.statePill}><View style={[styles.stateDot, { backgroundColor: statusColor }]} /><Text style={styles.stateLabel} numberOfLines={1}>{displayConnLabel}</Text></View>
-            {canControl && agentStarted ? <Text style={[styles.metaText, { color: colors.success }]}>{label('Native interface active', 'واجهة الوكيل متصلة')}</Text> : null}
-            <Text style={styles.modeLabel}>{readable ? label('READABLE', 'قراءة') : ptyLabel}</Text>
-          </View>
+
         </View>
       ) : null}
 
@@ -535,34 +531,27 @@ export default function TerminalScreen() {
             <Pressable onPress={() => { setComposerVisible(false); Keyboard.dismiss(); setTimeout(() => termRef.current?.focusTerminal(), 80); }} style={styles.iconButton} accessibilityRole="button" accessibilityLabel={label('Close text input', 'إغلاق الإدخال')}><X size={20} color={colors.textSecondary} /></Pressable>
           </View>
         ) : null}
+        {/* Fixed 44dp controls fit narrow phones; the optional key strip
+            uses a single horizontal row, leaving the rest to the live PTY. */}
         <View style={styles.toolbarTop}>
-          <Pressable onPress={showKeyboard} disabled={!canControl} style={[styles.toolbarAction, !canControl && styles.disabled]} accessibilityRole="button" accessibilityLabel={label('Show keyboard', 'إظهار لوحة المفاتيح')}><KeyboardIcon size={18} color={colors.textSecondary} /><Text style={styles.toolbarActionText}>{label('Keyboard', 'كيبورد')}</Text></Pressable>
-          <Pressable onPress={toggleReadable} style={[styles.toolbarAction, readable && styles.toolbarActionActive]} accessibilityRole="button" accessibilityState={{ selected: readable }} accessibilityLabel={label('Toggle Arabic readable view', 'تبديل العرض العربي')}><Languages size={18} color={readable ? colors.brand : colors.textSecondary} /><Text style={[styles.toolbarActionText, readable && { color: colors.brand }]}>{label('Arabic', 'عربي')}</Text></Pressable>
+          <Pressable onPress={showKeyboard} disabled={!canControl} style={[styles.toolbarAction, !canControl && styles.disabled]} accessibilityRole="button" accessibilityLabel={label('Show keyboard', 'إظهار لوحة المفاتيح')}><KeyboardIcon size={18} color={colors.textSecondary} /></Pressable>
+          {!readable ? <>
+            <Pressable onPress={() => setSelectionMode(!selecting)} style={[styles.toolbarAction, selecting && styles.toolbarActionActive]} accessibilityRole="button" accessibilityState={{ selected: selecting }} accessibilityLabel={label('Select terminal text', 'تحديد نص الطرفية')}><Text style={styles.toolbarActionText}>{selecting ? label('Done', 'تم') : label('Select', 'تحديد')}</Text></Pressable>
+            <Pressable onPress={() => copySelection('auto')} style={styles.toolbarAction} accessibilityRole="button" accessibilityLabel={label('Copy selection or visible text', 'نسخ المحدد أو النص الظاهر')}><Copy size={18} color={colors.textSecondary} /></Pressable>
+            <Pressable onPress={pasteFromClipboard} disabled={!canControl} style={[styles.toolbarAction, !canControl && styles.disabled]} accessibilityRole="button" accessibilityLabel={t('paste')}><ClipboardPaste size={18} color={colors.textSecondary} /></Pressable>
+          </> : <Pressable onPress={toggleReadable} style={[styles.toolbarAction, styles.toolbarActionActive]} accessibilityRole="button" accessibilityLabel={label('Back to terminal grid', 'الرجوع لعرض الطرفية')}><TerminalSquare size={18} color={colors.brand} /></Pressable>}
           <Pressable onPress={() => setFullscreen((v) => !v)} style={styles.toolbarAction} accessibilityRole="button" accessibilityLabel={fullscreen ? label('Exit fullscreen', 'خروج من ملء الشاشة') : t('terminal_fullscreen')}>{fullscreen ? <Minimize2 size={18} color={colors.textSecondary} /> : <Maximize2 size={18} color={colors.textSecondary} />}</Pressable>
-          <Pressable onPress={openTools} style={styles.toolbarTool} accessibilityRole="button" accessibilityLabel={toolsTitle}><Settings2 size={18} color={colors.brand} /><Text style={styles.toolTriggerText}>{label('Tools', 'أدوات')}</Text></Pressable>
+          <Pressable onPress={openTools} style={styles.toolbarAction} accessibilityRole="button" accessibilityLabel={toolsTitle}><Settings2 size={18} color={colors.brand} /></Pressable>
         </View>
         {!readable ? <>
-          {(!fullscreen || selecting) ? <View style={styles.fixedRow}>
-            <Pressable onPress={() => setSelectionMode(!selecting)} style={[styles.fixedAction, selecting && styles.toolbarActionActive]} accessibilityRole="button" accessibilityState={{ selected: selecting }} accessibilityLabel={label('Select terminal text', 'تحديد نص الطرفية')}><Text style={styles.toolTriggerText}>{selecting ? label('Done', 'تم') : label('Select', 'تحديد')}</Text></Pressable>
-            <Pressable onPress={() => copySelection('auto')} style={styles.fixedAction} accessibilityRole="button" accessibilityLabel={label('Copy selection or visible text', 'نسخ المحدد أو النص الظاهر')}><Copy size={16} color={colors.brand} /><Text style={styles.toolTriggerText}>{label('Copy', 'نسخ')}</Text></Pressable>
-            <Pressable onPress={pasteFromClipboard} disabled={!canControl} style={[styles.fixedAction, !canControl && styles.disabled]} accessibilityRole="button" accessibilityLabel={t('paste')}><ClipboardPaste size={16} color={colors.brand} /><Text style={styles.toolTriggerText}>{label('Paste', 'لصق')}</Text></Pressable>
-          </View> : null}
-          {!selecting ? <>
-            <View style={styles.fixedRow}>
+          {!selecting && (fullscreen ? fullscreenShortcuts : shortcutsVisible) ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.shortcutStrip} contentContainerStyle={styles.toolbarRow} keyboardShouldPersistTaps="always">
               <KeyBtn label="↑" onPress={() => sendControlKey('\x1b[A')} disabled={!canControl} />
               <KeyBtn label="↓" onPress={() => sendControlKey('\x1b[B')} disabled={!canControl} />
               <KeyBtn label="←" onPress={() => sendControlKey('\x1b[D')} disabled={!canControl} />
               <KeyBtn label="→" onPress={() => sendControlKey('\x1b[C')} disabled={!canControl} />
               <KeyBtn label="⌫" onPress={() => sendControlKey('\x7f')} disabled={!canControl} />
               <KeyBtn label="⏎" onPress={() => sendControlKey('\r')} disabled={!canControl} />
-            </View>
-            {canControl && projectShellReady ? (
-              <View style={styles.fixedRow}>
-                <Pressable onPress={openProjectShell} style={styles.fixedAction} accessibilityRole="button" accessibilityLabel={label('Open project shell', 'فتح شِل المشروع')}><TerminalSquare size={17} color={colors.brand} /><Text style={styles.toolTriggerText}>{label('Shell', 'شِل')}</Text></Pressable>
-                <Pressable onPress={previousProjectWindow} style={styles.fixedAction} accessibilityRole="button" accessibilityLabel={label('Previous terminal window', 'نافذة الطرفية السابقة')}><ChevronLeft size={17} color={colors.brand} /><Text style={styles.toolTriggerText}>{label('Previous', 'السابق')}</Text></Pressable>
-              </View>
-            ) : null}
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.toolbarRow} keyboardShouldPersistTaps="always">
               <KeyBtn label="Esc" onPress={() => sendControlKey('\x1b')} disabled={!canControl} />
               <KeyBtn label="Tab" onPress={() => sendControlKey('\t')} disabled={!canControl} />
               <Pressable onPress={toggleCtrl} disabled={!canControl} accessibilityRole="button" accessibilityLabel="Ctrl" accessibilityState={{ selected: ctrlActive, disabled: !canControl }} style={[styles.keyBtn, ctrlActive ? styles.keyBtnActive : null, !canControl && styles.disabled]}><Text style={[styles.keyBtnText, ctrlActive ? { color: colors.bg } : null]}>Ctrl</Text></Pressable>
@@ -573,10 +562,10 @@ export default function TerminalScreen() {
               <KeyBtn label="Home" onPress={() => sendControlKey('\x1b[H')} disabled={!canControl} />
               <KeyBtn label="End" onPress={() => sendControlKey('\x1b[F')} disabled={!canControl} />
             </ScrollView>
-          </> : null}
+          ) : null}
           {copyStatus ? <Text style={styles.controlHint} accessibilityLiveRegion="polite">{copyStatus}</Text> : null}
         </> : null}
-        {!fullscreen ? <View style={styles.toolbarMeta}><Text style={styles.metaText}>{t('terminal_font')} {fontSize}px</Text><View style={{ flex: 1 }} /><View style={[styles.stateDot, { backgroundColor: statusColor }]} /><Text style={styles.metaText} numberOfLines={1}>{readable ? label('Read-only', 'قراءة فقط') : displayConnLabel}</Text></View> : null}
+
       </View>
 
       <Modal visible={toolsVisible} transparent animationType="slide" onRequestClose={closeTools} statusBarTranslucent>
@@ -599,6 +588,7 @@ export default function TerminalScreen() {
               <Text style={styles.sheetSection}>{label('DISPLAY', 'العرض')}</Text>
               <View style={styles.toolList}>
                 <View style={styles.fontRow}><View style={{ flex: 1 }}><Text style={styles.toolTitle}>{label('Terminal font', 'خط الطرفية')}</Text><Text style={styles.toolSubtitle}>{fontSize}px · {MIN_FS}–{MAX_FS}px</Text></View><Pressable onPress={() => changeFont(-1)} accessibilityRole="button" accessibilityLabel={label('Decrease font', 'تصغير الخط')} disabled={fontSize <= MIN_FS} style={[styles.fontButton, fontSize <= MIN_FS && styles.disabled]}><Text style={styles.fontText}>A−</Text></Pressable><Pressable onPress={() => changeFont(1)} accessibilityRole="button" accessibilityLabel={label('Increase font', 'تكبير الخط')} disabled={fontSize >= MAX_FS} style={[styles.fontButton, fontSize >= MAX_FS && styles.disabled]}><Text style={styles.fontText}>A+</Text></Pressable></View>
+                <ToolRow icon={<KeyboardIcon size={20} color={colors.brand}/>} title={(fullscreen ? fullscreenShortcuts : shortcutsVisible) ? label('Hide shortcut keys', 'إخفاء أزرار الاختصارات') : label('Show shortcut keys', 'إظهار أزرار الاختصارات')} subtitle={label('Toggle the single shortcut strip', 'إظهار أو إخفاء صف الاختصارات')} onPress={withTools(() => fullscreen ? setFullscreenShortcuts(v=>!v) : setShortcutsVisible(v=>!v))} />
                 <ToolRow icon={<Languages size={20} color={colors.brand} />} title={readable ? label('Back to terminal grid', 'الرجوع لعرض الطرفية') : label('Arabic readable view', 'عرض عربي واضح')} subtitle={label('Read Arabic while the session continues', 'قراءة العربي والجلسة مستمرة')} onPress={withTools(toggleReadable)} />
                 <ToolRow icon={fullscreen ? <Minimize2 size={20} color={colors.brand} /> : <Maximize2 size={20} color={colors.brand} />} title={fullscreen ? label('Exit fullscreen', 'خروج من ملء الشاشة') : t('terminal_fullscreen')} subtitle={label('More room for terminal output', 'مساحة أكبر لعرض الطرفية')} onPress={withTools(() => setFullscreen((v) => !v))} />
               </View>
@@ -607,6 +597,10 @@ export default function TerminalScreen() {
                 <ToolRow icon={<KeyboardIcon size={20} color={colors.brand} />} title={label('Show keyboard', 'إظهار لوحة المفاتيح')} subtitle={label('Live keyboard: letters and edits go directly to PTY', 'لوحة مباشرة: الحروف والتعديل يروحوا للطرفية')} onPress={withTools(showKeyboard)} disabled={!canControl} />
                 <ToolRow icon={<KeyboardIcon size={20} color={colors.brand} />} title={label('Compose text separately', 'اكتب مسودة منفصلة')} subtitle={label('Optional native editor; sends only when you choose', 'محرر اختياري يرسل لما تختار')} onPress={withTools(showComposer)} disabled={!canControl} />
                 {record?.initialTask ? <ToolRow icon={<Copy size={20} color={colors.brand}/>} title={label('Copy reviewed task', 'نسخ المهمة التي راجعتها')} subtitle={label('Paste it yourself after the agent is signed in', 'الصقها بنفسك بعد تسجيل الدخول إلى الوكيل')} onPress={withTools(() => { void setStringAsync(record.initialTask || '').catch(() => undefined); })} /> : null}
+                {canControl && projectShellReady ? <>
+                  <ToolRow icon={<TerminalSquare size={20} color={colors.brand}/>} title={label('Open project shell', 'فتح شِل المشروع')} subtitle={label('New window in this repository; your agent stays live', 'نافذة في المشروع نفسه والوكيل بيكمل')} onPress={withTools(openProjectShell)} />
+                  <ToolRow icon={<ChevronLeft size={20} color={colors.brand}/>} title={label('Previous terminal window', 'نافذة الطرفية السابقة')} subtitle={label('Switch to the previous agent or shell window', 'التبديل إلى نافذة الوكيل أو الشِل السابقة')} onPress={withTools(previousProjectWindow)} />
+                </> : null}
                 <ToolRow icon={<Copy size={20} color={colors.brand} />} title={label('Copy selection', 'نسخ النص المحدد')} subtitle={label('Long press text or use Select mode, then copy', 'اضغط مطولًا على النص أو استخدم التحديد ثم انسخ')} onPress={withTools(() => copySelection('selection'))} disabled={readable} />
                 <ToolRow icon={<Copy size={20} color={colors.brand} />} title={label('Copy visible text', 'نسخ النص الظاهر')} subtitle={label('Copy the current viewport without selecting', 'انسخ الشاشة الحالية بدون تحديد')} onPress={withTools(() => copySelection('visible'))} disabled={readable} />
                 <ToolRow icon={<ClipboardPaste size={20} color={colors.brand} />} title={t('paste')} subtitle={label('Paste into the connected terminal', 'لصق في الطرفية المتصلة')} onPress={withTools(pasteFromClipboard)} disabled={!canControl} />
@@ -628,15 +622,15 @@ function ToolRow({ icon, title, subtitle, onPress, disabled = false, danger = fa
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.terminalBg },
-  terminalBody: { flex: 1, position: 'relative', backgroundColor: colors.terminalBg, overflow: 'hidden' },
-  terminalGrid: { flex: 1 },
+  terminalBody: { flex: 1, minHeight: 0, minWidth: 0, position: 'relative', backgroundColor: colors.terminalBg, overflow: 'hidden' },
+  terminalGrid: { flex: 1, minHeight: 0, minWidth: 0 },
   readableOverlay: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: colors.terminalBg, zIndex: 5 },
   readableNote: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface },
   readableTitle: { color: colors.textPrimary, fontFamily: theme.fonts.interfaceSemiBold, fontSize: typeScale.caption },
   readableNoteText: { color: colors.textSecondary, fontSize: typeScale.micro, lineHeight: 16, marginTop: 3 },
   readableReturn: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.sm, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, backgroundColor: colors.surfaceElevated },
-  header: { paddingHorizontal: spacing.sm, paddingBottom: spacing.sm, backgroundColor: colors.bgSecondary, borderBottomWidth: 1, borderBottomColor: colors.border },
-  headerMain: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minHeight: 52 },
+  header: { flexShrink: 0, paddingHorizontal: spacing.sm, paddingBottom: 0, backgroundColor: colors.bgSecondary, borderBottomWidth: 1, borderBottomColor: colors.border },
+  headerMain: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minHeight: 44 },
   iconButton: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   terminalMark: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md, backgroundColor: colors.surfaceElevated, borderWidth: 1, borderColor: colors.border },
   headerText: { flex: 1, minWidth: 0, paddingLeft: spacing.xs },
@@ -657,28 +651,30 @@ const styles = StyleSheet.create({
   fixedAction: { flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs, paddingHorizontal: spacing.xs, backgroundColor: colors.surfaceElevated, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border },
   controlHint: { color: colors.textSecondary, fontSize: typeScale.micro, paddingHorizontal: spacing.md, paddingVertical: spacing.xs, lineHeight: 16 },
   toolbar: {
+    flexShrink: 0,
     backgroundColor: colors.bgSecondary,
     borderTopWidth: 1,
     borderTopColor: colors.border,
   },
-  toolbarTop: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: spacing.sm, paddingTop: spacing.xs, marginBottom: spacing.xs },
-  toolbarAction: { minHeight: 44, minWidth: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingHorizontal: spacing.sm, borderRadius: radius.md },
+  toolbarTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 4 },
+  toolbarAction: { minHeight: 44, minWidth: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 2, paddingHorizontal: 3, borderRadius: radius.md },
   toolbarActionActive: { backgroundColor: colors.surfaceElevated, borderWidth: 1, borderColor: colors.brandDeep },
   toolbarActionText: { color: colors.textSecondary, fontSize: typeScale.micro, fontFamily: theme.fonts.interfaceMedium },
   toolbarTool: { minHeight: 44, minWidth: 44, flex: 1, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: spacing.xs, backgroundColor: colors.surfaceElevated, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border },
+  shortcutStrip: { flexGrow: 0, flexShrink: 0, height: 48 },
   toolbarRow: {
     flexDirection: 'row',
     gap: 6,
     paddingHorizontal: spacing.sm,
-    paddingVertical: 6,
+    paddingVertical: 2,
   },
   keyBtn: {
     backgroundColor: colors.surface,
     borderRadius: radius.sm,
     borderWidth: 1,
     borderColor: colors.border,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
     minWidth: 44,
     minHeight: 44,
     alignItems: 'center',

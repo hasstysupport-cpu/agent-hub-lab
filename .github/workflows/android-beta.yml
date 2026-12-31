@@ -43,7 +43,7 @@ jobs:
           node tests/terminal-mobile-regression.test.mjs
           node tests/mobile-tool-readiness.test.mjs
           node --test tests/terminal-rtl-browser.test.mjs tests/terminal-touch-browser.test.mjs tests/mobile-terminal-stream.test.mjs tests/session-manager-lifecycle.test.mjs tests/account-scope.test.mjs tests/launch-session-core.test.mjs tests/mobile-install-ux.test.mjs
-          node --test tests/agent-library.test.mjs tests/agent-registry.test.mjs
+          node --test tests/agent-library.test.mjs tests/agent-registry.test.mjs tests/web-preview-clock.test.mjs tests/terminal-viewport-browser.test.mjs
       - name: Test upgraded runner geometry and project shell in isolated tmux
         run: |
           command -v tmux >/dev/null || (sudo apt-get update -q && sudo apt-get install -y -q tmux)
@@ -97,7 +97,7 @@ jobs:
           test -s artifacts/AgentHub-beta.apk
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs artifacts/AgentHub-beta.apk
           "$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging artifacts/AgentHub-beta.apk > artifacts/badging.txt
-          grep -q "package: name='ai.agenthub.app' versionCode='6' versionName='1.0.6'" artifacts/badging.txt
+          grep -q "package: name='ai.agenthub.app' versionCode='7' versionName='1.0.7'" artifacts/badging.txt
           unzip -tq artifacts/AgentHub-beta.apk
           unzip -Z1 artifacts/AgentHub-beta.apk > /tmp/apk-entries.txt
           grep -q '^lib/arm64-v8a/' /tmp/apk-entries.txt

@@ -17,7 +17,7 @@ const VIEWS = [
 ] as const;
 
 /** Switch among one session's actual in-app surfaces. No new runner launched. */
-export function SessionViewportBar({ sid, selected }: { sid: string; selected: DisplayMode }) {
+export function SessionViewportBar({ sid, selected, compact = false }: { sid: string; selected: DisplayMode; compact?: boolean }) {
   const { isRTL } = useI18n();
   const router = useRouter();
   const { updateSession, getSession } = useSessionStore();
@@ -39,7 +39,7 @@ export function SessionViewportBar({ sid, selected }: { sid: string; selected: D
 
   return (
     <View style={styles.wrap}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.row, isRTL && styles.rtl]}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.row, compact && styles.compactRow, isRTL && styles.rtl]}>
         {VIEWS.map(({id, Icon, en, ar}) => {
           const active = id === selected;
           const label = isRTL ? ar : en;
@@ -47,7 +47,7 @@ export function SessionViewportBar({ sid, selected }: { sid: string; selected: D
           return (
             <Pressable key={id} onPress={() => choose(id)} disabled={disabled} accessibilityRole="tab"
               accessibilityLabel={label} accessibilityState={{ selected: active, disabled }}
-              style={({pressed}) => [styles.tab, active && styles.active, disabled && styles.pressed, pressed && styles.pressed]}>
+              style={({pressed}) => [styles.tab, compact && styles.compactTab, active && styles.active, disabled && styles.pressed, pressed && styles.pressed]}>
               <Icon size={15} color={active ? colors.accent : colors.textSecondary} />
               <Text style={[styles.label, active && styles.selected]}>{label}</Text>
             </Pressable>
@@ -61,6 +61,8 @@ export function SessionViewportBar({ sid, selected }: { sid: string; selected: D
 const styles = StyleSheet.create({
   wrap: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border, backgroundColor: colors.bgSecondary },
   row: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm, gap: spacing.xs, flexDirection: 'row' },
+  compactRow: { paddingHorizontal: spacing.xs, paddingVertical: 2, gap: 3 },
+  compactTab: { paddingHorizontal: spacing.sm },
   rtl: { flexDirection: 'row-reverse' },
   tab: { minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, flexDirection: 'row', gap: spacing.xs, alignItems: 'center', justifyContent: 'center' },
   active: { borderColor: colors.accent, backgroundColor: colors.surfaceElevated },

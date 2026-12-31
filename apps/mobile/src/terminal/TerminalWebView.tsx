@@ -38,7 +38,7 @@ const WebViewAny = RnWebView as unknown as React.ComponentType<any>;
 export const TerminalWebView = forwardRef<TerminalHandle, TerminalWebViewProps>(
   function TerminalWebView({ initialFontSize, onReady, onSize, onInput, inputEnabled = true, onSelection, onSelectingChange, onTouchPaste }, ref) {
     const webRef = useRef<RnWebView>(null);
-    const [html] = useState(() => buildTerminalHtml(initialFontSize));
+    const [source] = useState(() => ({ html: buildTerminalHtml(initialFontSize), baseUrl: 'file:///android_asset/terminal/' }));
     const ready = useRef(false);
     const history = useRef<string[]>([]);
     const historyChars = useRef(0);
@@ -53,6 +53,9 @@ export const TerminalWebView = forwardRef<TerminalHandle, TerminalWebViewProps>(
 
     const write = useCallback((text: string) => {
       inject(`window.__ahWrite&&window.__ahWrite("${escapeForInject(text)}");`);
+    }, [inject]);
+    const refit = useCallback(() => {
+      if (ready.current) inject('window.__ahRefit&&window.__ahRefit();');
     }, [inject]);
     const applyFont = useCallback(() => {
       inject(`window.__ahFontSize&&window.__ahFontSize(${Math.round(font.current)});`);
@@ -141,6 +144,7 @@ export const TerminalWebView = forwardRef<TerminalHandle, TerminalWebViewProps>(
           applySelection();
           applyInputEnabled();
           for (const text of history.current) write(text);
+          refit();
           onReady?.();
         }
         if (msg.type === 'size' && onSize) onSize(msg.cols || 0, msg.rows || 0);
@@ -159,10 +163,10 @@ export const TerminalWebView = forwardRef<TerminalHandle, TerminalWebViewProps>(
     };
 
     return (
-      <View style={{ flex: 1, backgroundColor: '#0A0E15' }}>
+      <View onLayout={refit} style={{ flex: 1, minHeight: 0, minWidth: 0, backgroundColor: '#0A0E15' }}>
         <WebViewAny
           ref={webRef as never}
-          source={{ html, baseUrl: 'file:///android_asset/terminal/' }}
+          source={source}
           originWhitelist={['*']}
           javaScriptEnabled
           domStorageEnabled={false}
@@ -175,7 +179,7 @@ export const TerminalWebView = forwardRef<TerminalHandle, TerminalWebViewProps>(
           onLoadStart={() => { ready.current = false; }}
           onError={(e: { nativeEvent: { description?: string } }) => console.warn('[terminal] webview error', e.nativeEvent.description)}
           renderError={() => <View style={{ flex: 1, backgroundColor: '#0A0E15' }} />}
-          style={{ flex: 1, backgroundColor: '#0A0E15' }}
+          style={{ flex: 1, minHeight: 0, minWidth: 0, backgroundColor: '#0A0E15' }}
           keyboardDisplayRequiresUserAction={false}
           hideKeyboardAccessoryView
         />

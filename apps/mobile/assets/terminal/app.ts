@@ -34,7 +34,6 @@ export const TERMINAL_APP_JS = `
   term.loadAddon(fit);
   term.open(el);
   if (window.__ahEnhanceBidi) window.__ahEnhanceBidi(term, el);
-  fit.fit();
 
   // Mobile IME sends through xterm's standard onData path; only actual remote
   // bytes are written into the terminal. Older browser fallback stays stock.
@@ -85,8 +84,7 @@ export const TERMINAL_APP_JS = `
   window.__ahFontSize = function (px) {
     try {
       term.options.fontSize = px;
-      fit.fit();
-      postSize();
+      scheduleFit();
     } catch (e) {}
   };
 
@@ -97,12 +95,51 @@ export const TERMINAL_APP_JS = `
     post({ type: 'size', cols: term.cols, rows: term.rows });
   }
 
-  if (window.ResizeObserver) {
-    new ResizeObserver(function () { fit.fit(); postSize(); }).observe(document.getElementById('terminal-wrap'));
+  // Use a definite container size, then publish the *actual* xterm geometry
+  // to the authenticated PTY. Ignore zero/transient layouts while mounting,
+  // moving the keyboard or switching fullscreen (never collapse the buffer).
+  var fitQueued = false;
+  function refit() {
+    fitQueued = false;
+    try {
+      var beforeCols = term.cols, beforeRows = term.rows;
+      var dims = typeof fit.proposeDimensions === 'function' ? fit.proposeDimensions() : null;
+      if (typeof fit.proposeDimensions === 'function') {
+        if (!dims || !Number.isFinite(dims.cols) || !Number.isFinite(dims.rows) || dims.cols < 10 || dims.rows < 4) return;
+        var cols = Math.min(400, dims.cols), rows = Math.min(200, dims.rows);
+        if (cols !== dims.cols || rows !== dims.rows) term.resize(cols, rows);
+        else fit.fit();
+      } else fit.fit();
+      postSize();
+      // A resize can change renderer/font metrics. Refit one frame later
+      // until dimensions settle, then stop; no stale 24-row grid.
+      if (beforeCols !== term.cols || beforeRows !== term.rows) scheduleFit();
+    } catch (_) {}
   }
-  window.addEventListener('resize', function () { fit.fit(); postSize(); });
+  function scheduleFit() {
+    if (fitQueued) return;
+    fitQueued = true;
+    if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(refit);
+    else refit();
+  }
+  window.__ahRefit = scheduleFit;
+  if (window.ResizeObserver) {
+    var observer = new window.ResizeObserver(scheduleFit);
+    observer.observe(el);
+    observer.observe(wrap);
+  }
+  window.addEventListener('resize', scheduleFit);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', scheduleFit);
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(scheduleFit);
+    if (document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', scheduleFit);
+  }
 
-  postSize();
+  // Perform the initial synchronous fit before ready, then catch deferred
+  // font/native layout changes on the following animation frame.
+  refit();
+  scheduleFit();
   post({ type: 'ready' });
 })();
 `;
+

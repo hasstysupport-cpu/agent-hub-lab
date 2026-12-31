@@ -90,6 +90,17 @@ public final class AgentHubPreviewPackage implements ReactPackage {
   String profile,origin,prefix;
   boolean failed=false,loaded=false,disposed=false;
   Preview(ThemedReactContext c){super(c);context=c;setBackgroundColor(Color.TRANSPARENT);}
+  // Fabric lays out the managed FrameLayout, but its WebView is an internally
+  // added Android child. Re-measure after source creation and every parent
+  // resize so the real browser always receives the full available viewport.
+  void fitWeb(){
+   final WebView child=web;
+   if(disposed||child==null||getWidth()<=0||getHeight()<=0)return;
+   child.measure(MeasureSpec.makeMeasureSpec(getWidth(),MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(getHeight(),MeasureSpec.EXACTLY));
+   child.layout(0,0,getWidth(),getHeight());
+  }
+  @Override protected void onSizeChanged(int w,int h,int oldw,int oldh){super.onSizeChanged(w,h,oldw,oldh);post(this::fitWeb);}
+  @Override protected void onLayout(boolean changed,int l,int t,int r,int b){super.onLayout(changed,l,t,r,b);fitWeb();}
   void event(String state,int status,int progress){
    if(getId()==NO_ID||disposed)return;
    WritableMap m=Arguments.createMap();m.putString("state",state);m.putInt("status",status);m.putInt("progress",progress);
@@ -124,7 +135,7 @@ public final class AgentHubPreviewPackage implements ReactPackage {
    }catch(Throwable e){destroyPreview();event("unsupported",0,0);return;}
    WebSettings s=web.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);
    s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setAllowFileAccessFromFileURLs(false);s.setAllowUniversalAccessFromFileURLs(false);
-   s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setJavaScriptCanOpenWindowsAutomatically(false);s.setSupportMultipleWindows(false);s.setBuiltInZoomControls(true);s.setDisplayZoomControls(false);
+   s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setJavaScriptCanOpenWindowsAutomatically(false);s.setSupportMultipleWindows(false);s.setSupportZoom(true);s.setUseWideViewPort(true);s.setBuiltInZoomControls(true);s.setDisplayZoomControls(false);
    web.setWebChromeClient(new WebChromeClient(){
     @Override public void onProgressChanged(WebView v,int p){if(!failed)event("loading",0,p);}
     @Override public void onPermissionRequest(PermissionRequest r){r.deny();}
@@ -142,6 +153,7 @@ public final class AgentHubPreviewPackage implements ReactPackage {
     @Override public void onReceivedSslError(WebView v,SslErrorHandler handler,android.net.http.SslError e){handler.cancel();failed=true;event("networkError",0,0);}
    });
    addView(web,new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT));
+   post(this::fitWeb);
    event("loading",0,0);
    web.loadUrl(url,Collections.singletonMap("Authorization","Bearer "+token));
   }

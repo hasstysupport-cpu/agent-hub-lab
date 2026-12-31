@@ -18,7 +18,7 @@ import { getGatewayUrl, getSessionCredential } from '../../src/services/secure-s
 import { classifyEmbeddedHttp } from '../../src/services/embedded-display';
 
 type LoadState = 'preparing' | 'loading' | 'live' | 'failed';
-type Failure = 'unsupported' | 'closed' | 'missing' | 'invalid' | 'authorization' | 'waiting' | 'timeout' | 'http' | 'network';
+type Failure = 'unsupported' | 'closed' | 'missing' | 'invalid' | 'response' | 'clock' | 'authorization' | 'waiting' | 'timeout' | 'http' | 'network';
 type WebSource = { sid: string; url:string; token: string; expiresAt:number };
 
 export default function WebUiScreen() {
@@ -69,7 +69,7 @@ export default function WebUiScreen() {
         if (!token || !token.trim()) { fail('missing'); return; }
         const result=await requestIsolatedPreview(gateway,sid,token);
         if(!active)return;
-        if(result.status!=='ready'){fail(result.status==='invalid'?'invalid':result.status);return;}
+        if(result.status!=='ready'){fail(result.status);return;}
         setSource({...result.source,expiresAt:result.expiresAt});
         expiryTimer=setTimeout(()=>{if(active)fail('authorization')},Math.max(0,result.expiresAt-Date.now()));
         setState('loading');
@@ -83,7 +83,9 @@ export default function WebUiScreen() {
   const reason = failure === 'closed' ? (ar ? 'الجلسة انتهت أو انتهت صلاحيتها.' : 'This session is closed or expired.')
     : failure === 'unsupported' ? (ar ? 'إصدار Android WebView لا يدعم عزل بيانات كل جلسة. الطرفية متاحة.' : 'This Android WebView does not support isolated session profiles. Terminal is available.')
     : failure === 'missing' ? (ar ? 'بيانات دخول الجلسة غير موجودة على الجهاز.' : 'The session credential is unavailable on this device.')
-    : failure === 'invalid' ? (ar ? 'عنوان البوابة أو رقم الجلسة غير صالح. مطلوب HTTPS للعرض المدمج.' : 'The gateway or session ID is invalid. Embedded display requires HTTPS.')
+    : failure === 'invalid' ? (ar ? 'عنوان البوابة أو رقم الجلسة غير صالح. مطلوب HTTPS للعرض المدمج (W01).' : 'The gateway or session ID is invalid. Embedded display requires HTTPS (W01).')
+    : failure === 'response' ? (ar ? 'رد بوابة الويب غير مطابق للإصدار المتوقع (W02). حدّث التطبيق أو أعد المحاولة.' : 'Unexpected web gateway response (W02). Update the app or try again.')
+    : failure === 'clock' ? (ar ? 'تعذر تحديد صلاحية العرض (W03). تأكد من ضبط التاريخ والوقت تلقائيًا ثم حاول تاني.' : 'Could not determine preview expiry (W03). Enable automatic date and time and retry.')
     : failure === 'authorization' ? (ar ? 'صلاحية الدخول للجلسة انتهت أو الجلسة غير مصرح بها.' : 'Session authorization expired or was denied.')
     : failure === 'waiting' ? (ar ? 'واجهة OpenCode Web غير متاحة لهذه الجلسة. الاتصال بالطرفية وحده لا يشغّل خادم الويب؛ فعّل Web عند بدء جلسة OpenCode جديدة.' : 'OpenCode Web is unavailable for this session. A connected terminal alone does not start a web server; enable Web on a new OpenCode session.')
     : failure === 'timeout' ? (ar ? 'الـRunner ما ردش في الوقت المحدد.' : 'The runner did not respond in time.')
@@ -120,7 +122,7 @@ export default function WebUiScreen() {
             </View>
             <Badge text={statusText} tone={state === 'live' ? 'success' : state === 'failed' ? 'error' : 'warning'} />
           </View>
-          <SessionViewportBar sid={sid} selected="web" />
+          <SessionViewportBar sid={sid} selected="web" compact />
         </>
       )}
       <View style={styles.toolbar}>
@@ -143,7 +145,7 @@ export default function WebUiScreen() {
       <View style={styles.viewport}>
         {source && nativeSource && !closed && state !== 'failed' ? (
           IsolatedPreview ? <IsolatedPreview key={`${sid}:${attempt}`} source={nativeSource}
-            style={{flex:1,backgroundColor:colors.bg}}
+            style={StyleSheet.absoluteFill}
             onPreviewState={e=>{
               const v=e.nativeEvent;
               if(v.state==='blocked'){setBlocked(true);return;}
@@ -151,7 +153,7 @@ export default function WebUiScreen() {
               if(v.state==='denied'){fail('authorization');return;}
               if(v.state==='networkError'){fail('network');return;}
               if(v.state==='httpError'){fail(classifyEmbeddedHttp(v.status)||'http',v.status);return;}
-              if(v.state==='loading'&&!failedRef.current){setState('loading');setProgress(v.progress/100);}
+              if(v.state==='loading'&&!failedRef.current){setState(old=>old==='live'?'live':'loading');setProgress(v.progress/100);}
               if(v.state==='loaded'&&!failedRef.current)setState('live');
             }}/> : null
         ) : null}
@@ -181,17 +183,17 @@ export default function WebUiScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
-  header: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
+  header: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.sm, paddingVertical: 3 },
   title: { fontFamily: theme.fonts.interfaceBold, fontSize: typeScale.h3, color: colors.textPrimary },
   meta: { fontFamily: theme.fonts.mono, fontSize: typeScale.micro, color: colors.textSecondary, marginTop: 2 },
   iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md, backgroundColor: colors.surface },
-  toolbar: { flexDirection: 'row', alignItems: 'center', padding: spacing.sm, gap: spacing.xs, backgroundColor: colors.bgSecondary, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
+  toolbar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.sm, paddingVertical: 2, gap: spacing.xs, backgroundColor: colors.bgSecondary, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
   smallButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md, backgroundColor: colors.surface },
   address: { flex: 1, minWidth: 0, flexDirection: 'row', gap: spacing.xs, alignItems: 'center', borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, height: 44, paddingHorizontal: spacing.sm },
   addressText: { flex: 1, color: colors.textSecondary, fontFamily: theme.fonts.interfaceMedium, fontSize: typeScale.micro },
-  note: { fontFamily: theme.fonts.interface, fontSize: typeScale.micro, color: colors.textSecondary, padding: spacing.sm, lineHeight: 17 },
+  note: { fontFamily: theme.fonts.interface, fontSize: typeScale.micro, color: colors.textSecondary, paddingHorizontal: spacing.sm, paddingVertical: 2, lineHeight: 15 },
   warning: { fontFamily: theme.fonts.interface, fontSize: typeScale.caption, color: colors.warning, paddingHorizontal: spacing.md, paddingVertical: spacing.xs },
-  viewport: { flex: 1, backgroundColor: colors.bgSecondary, position: 'relative', overflow: 'hidden' },
+  viewport: { flex: 1, minHeight: 0, minWidth: 0, backgroundColor: colors.bgSecondary, position: 'relative', overflow: 'hidden' },
   progress: { position: 'absolute', top: 0, height: 3, backgroundColor: colors.accent, zIndex: 2 },
   empty: { flex: 1, justifyContent: 'center', padding: spacing.lg },
   prepare: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: spacing.sm },

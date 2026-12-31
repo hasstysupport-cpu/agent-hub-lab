@@ -57,11 +57,19 @@ html, body {
 #terminal-wrap {
   position: fixed;
   top: 0; left: 0; right: 0; bottom: 0;
-  padding: 6px 2px;
+  padding: 2px;
   box-sizing: border-box;
 }
 .xterm .xterm-viewport { background: #0A0E15 !important; }
-.xterm .xterm-screen { height: auto !important; }
+/* FitAddon measures .xterm's immediate parent, not terminal-wrap.
+ * Without this definite height, it measures the old rendered grid. */
+#terminal {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
 .ah-touch-menu {
   display:none; position:fixed; z-index:40; left:50%; transform:translateX(-50%);
   padding:4px; gap:4px; border:1px solid #344966; border-radius:11px;

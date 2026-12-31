@@ -61,4 +61,14 @@ sleep 1
 adb logcat -d -s AH_TERMINAL_QA:I > shots/terminal-webview-log.txt
 grep -q TERMINAL_QA_PASS_LONG_PRESS shots/terminal-webview-log.txt
 adb exec-out screencap -p > shots/09-terminal-android-selection.png
+# Verify the very same native WebView and xterm recompute PTY rows when
+# the actual parent allocation shrinks and expands again.
+for i in $(seq 1 20); do
+  adb logcat -d -s AH_TERMINAL_QA:I > shots/terminal-webview-log.txt
+  if grep -q TERMINAL_QA_PASS_RESIZE shots/terminal-webview-log.txt; then break; fi
+  if grep -q TERMINAL_QA_FAIL shots/terminal-webview-log.txt; then cat shots/terminal-webview-log.txt; exit 1; fi
+  sleep 1
+done
+grep -q TERMINAL_QA_PASS_RESIZE shots/terminal-webview-log.txt
+adb exec-out screencap -p > shots/10-terminal-android-restored.png
 adb shell am force-stop ai.agenthub.terminalqa

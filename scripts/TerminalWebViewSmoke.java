@@ -10,6 +10,8 @@ import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.graphics.Color;
+import android.widget.FrameLayout;
+import android.view.ViewGroup;
 import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -18,6 +20,9 @@ import java.nio.charset.StandardCharsets;
 /** Independent test-only app, no network, no provider account, no production routing. */
 public final class TerminalWebViewSmoke extends Activity {
   private WebView web;
+  private FrameLayout root;
+  private volatile int lastRows;
+  private boolean resizeStarted;
   private boolean ready;
   private boolean imeStarted;
   private final StringBuilder inputBytes=new StringBuilder();
@@ -35,19 +40,42 @@ public final class TerminalWebViewSmoke extends Activity {
     web.getSettings().setDomStorageEnabled(false);
     web.addJavascriptInterface(this,"ReactNativeWebView");
     web.setWebViewClient(new WebViewClient());
-    setContentView(web);
+    root=new FrameLayout(this);
+    root.addView(web,new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT));
+    setContentView(root);
     try (InputStream in=getAssets().open("terminal.html")) {
       ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buffer=new byte[8192];int n;
       while ((n=in.read(buffer))!=-1) out.write(buffer,0,n);
       web.loadDataWithBaseURL("file:///android_asset/terminal/",new String(out.toByteArray(),StandardCharsets.UTF_8),"text/html","UTF-8",null);
     } catch (Exception e){Log.e(TAG,"TERMINAL_QA_FAIL reading fixture",e);}
   }
+  /** Actual Android WebView allocation changes, not a simulated CSS viewport. */
+  private void verifyResize(){
+    final int full=lastRows, original=web.getHeight();
+    if(full<12||original<100){Log.e(TAG,"TERMINAL_QA_FAIL invalid initial size");return;}
+    web.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,original/2));
+    web.postDelayed(()->{
+      final int half=lastRows;
+      if(half>=full-5){Log.e(TAG,"TERMINAL_QA_FAIL viewport did not shrink "+full+" -> "+half);return;}
+      web.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT));
+      web.postDelayed(()->{
+        int restored=lastRows;
+        boolean valid=restored>=full-1&&restored>half+5;
+        Log.i(TAG,(valid?"TERMINAL_QA_PASS_RESIZE":"TERMINAL_QA_FAIL viewport did not restore")+" "+full+" -> "+half+" -> "+restored);
+      },1700);
+    },1700);
+  }
   @JavascriptInterface public void postMessage(String raw) {
     try {
       JSONObject msg=new JSONObject(raw);
       String type=msg.optString("type");
-      if ("size".equals(type)) Log.i(TAG,"SIZE "+msg.optInt("cols")+" "+msg.optInt("rows"));
-      if ("selection_mode".equals(type) && msg.optBoolean("enabled")) Log.i(TAG,"TERMINAL_QA_PASS_LONG_PRESS");
+      if ("size".equals(type)) {lastRows=msg.optInt("rows");Log.i(TAG,"SIZE "+msg.optInt("cols")+" "+lastRows);}
+      if ("selection_mode".equals(type) && msg.optBoolean("enabled")) {
+        Log.i(TAG,"TERMINAL_QA_PASS_LONG_PRESS");
+        runOnUiThread(()->{
+          if(!resizeStarted){resizeStarted=true;web.postDelayed(this::verifyResize,2500);}
+        });
+      }
       if ("ready".equals(type) && !ready) {
         ready=true;
         final String fixture="\u001b[32mARABIC / UTF-8\u001b[0m\r\n"+AR+"\r\n"+MIXED+"\r\n"+"printf '%s' 123\r\n"+"$ ";
