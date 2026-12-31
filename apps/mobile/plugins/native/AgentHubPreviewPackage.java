@@ -8,6 +8,8 @@ import androidx.annotation.NonNull;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 import androidx.webkit.ProfileStore;
+import androidx.webkit.Profile;
+import android.util.Log;
 import com.facebook.react.ReactPackage;
 import com.facebook.react.bridge.NativeModule;
 import com.facebook.react.bridge.ReactApplicationContext;
@@ -28,6 +30,47 @@ import java.io.ByteArrayInputStream;
 /** Android-only per-view browser profile. Never falls back to default WebView. */
 public final class AgentHubPreviewPackage implements ReactPackage {
  static boolean supported(){try{return WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE);}catch(Throwable e){return false;}}
+ private static final String PROFILE_PREFIX="agenthub-preview-";
+ private static final String CLEANUP_TAG="AgentHubPreview";
+ // All calls run on the UI thread. Sweep exactly once, before the first
+ // preview profile is created or loaded in this process. Never touch Default
+ // or unrelated profiles, and never reuse yesterday's random profile.
+ private static boolean staleSweepDone=false;
+ static boolean ownedProfileName(String name){
+  return name!=null&&name.matches("^agenthub-preview-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
+ }
+ static void sweepStaleProfiles(){
+  if(staleSweepDone||!supported())return;
+  staleSweepDone=true;
+  try{
+   ProfileStore store=ProfileStore.getInstance();
+   for(String name:new ArrayList<>(store.getAllProfileNames())){
+    if(!ownedProfileName(name))continue;
+    // Do not call getProfile/getOrCreateProfile here: loading a profile into
+    // memory makes deleteProfile reject it until a fresh process.
+    try{if(store.deleteProfile(name))Log.d(CLEANUP_TAG,"stale preview profile deleted");
+        else Log.d(CLEANUP_TAG,"stale preview profile deletion deferred");}
+    catch(Throwable ignored){Log.d(CLEANUP_TAG,"stale preview profile deletion deferred");}
+   }
+  }catch(Throwable ignored){Log.d(CLEANUP_TAG,"stale preview profile sweep deferred");}
+ }
+ static void clearOwnedProfile(Profile owned,String expected){
+  if(owned==null||!ownedProfileName(expected))return;
+  // A partially failed setProfile may leave Default attached. Never clear it.
+  try{if(!expected.equals(owned.getName()))return;}catch(Throwable ignored){return;}
+  try{
+   final CookieManager cookies=owned.getCookieManager();
+   // Only this profile's cookies (including the short-lived scoped cookie).
+   // The callback confirms removal has finished; flush persists that removal.
+   cookies.removeAllCookies(removed->{
+    try{cookies.flush();Log.d(CLEANUP_TAG,"preview cookie cleanup complete");}
+    catch(Throwable ignored){Log.d(CLEANUP_TAG,"preview cookie cleanup deferred");}
+   });
+  }catch(Throwable ignored){Log.d(CLEANUP_TAG,"preview cookie cleanup deferred");}
+  try{owned.getWebStorage().deleteAllData();}catch(Throwable ignored){}
+  try{owned.getGeolocationPermissions().clearAll();}catch(Throwable ignored){}
+ }
+
  @Override public List<NativeModule> createNativeModules(ReactApplicationContext c){return Collections.singletonList(new Status(c));}
  @Override public List<ViewManager> createViewManagers(ReactApplicationContext c){return Collections.singletonList(new Manager());}
  static final class Status extends ReactContextBaseJavaModule{
@@ -70,9 +113,10 @@ public final class AgentHubPreviewPackage implements ReactPackage {
    Uri target=Uri.parse(url);prefix="/web/"+sid+"/";origin="https://"+target.getAuthority();
    if(!navigation(target)||!prefix.equals(target.getPath())||target.getQuery()!=null||target.getFragment()!=null){event("denied",0,0);return;}
    try{
+    sweepStaleProfiles();
     web=new WebView(context);
     // Profile assigned before settings, clients or any network load.
-    profile="agenthub-preview-"+UUID.randomUUID().toString();
+    profile=PROFILE_PREFIX+UUID.randomUUID().toString();
     WebViewCompat.setProfile(web,profile);
     // Release app only: no remote debugging of authenticated web content.
     if((context.getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)==0)WebView.setWebContentsDebuggingEnabled(false);
@@ -102,8 +146,29 @@ public final class AgentHubPreviewPackage implements ReactPackage {
    web.loadUrl(url,Collections.singletonMap("Authorization","Bearer "+token));
   }
   void destroyPreview(){
-   if(web!=null){removeView(web);web.stopLoading();web.destroy();web=null;}
-   if(profile!=null){try{ProfileStore.getInstance().deleteProfile(profile);}catch(Throwable ignored){}profile=null;}
+   final String name=profile;
+   final WebView current=web;
+   // Detach references first; delayed events cannot restart this preview.
+   profile=null;web=null;
+   if(current!=null){
+    Profile owned=null;
+    if(ownedProfileName(name)){
+     try{owned=WebViewCompat.getProfile(current);}catch(Throwable ignored){}
+    }
+    // Stop navigation/script activity before clearing the private profile.
+    try{current.stopLoading();current.getSettings().setJavaScriptEnabled(false);}catch(Throwable ignored){}
+    clearOwnedProfile(owned,name);
+    try{removeView(current);}catch(Throwable ignored){}
+    try{current.destroy();}catch(Throwable ignored){}
+   }
+   if(ownedProfileName(name)){
+    // WebKit may reject deletion of a loaded profile even after destroy.
+    // Never reload it. Data clearance above is immediate best effort, and
+    // the next fresh process sweeps only our previously generated names.
+    try{if(ProfileStore.getInstance().deleteProfile(name))Log.d(CLEANUP_TAG,"preview profile deleted");
+        else Log.d(CLEANUP_TAG,"preview profile deletion deferred");}
+    catch(Throwable ignored){Log.d(CLEANUP_TAG,"preview profile deletion deferred");}
+   }
   }
  }
  static final class Manager extends SimpleViewManager<Preview>{
