@@ -32,7 +32,7 @@ jobs:
           set +o pipefail
           yes | "$MANAGER" --sdk_root="$SDK" --licenses >/dev/null
           set -o pipefail
-          "$MANAGER" --sdk_root="$SDK" "platform-tools" "emulator" "platforms;android-34" "platforms;android-35" "build-tools;35.0.0" "system-images;android-34;default;x86_64"
+          "$MANAGER" --sdk_root="$SDK" "platform-tools" "emulator" "platforms;android-34" "platforms;android-35" "build-tools;35.0.0" "system-images;android-35;default;x86_64"
           echo "$SDK/emulator" >> "$GITHUB_PATH"
       - name: Build separate Android profile test APK
         run: |
@@ -48,7 +48,7 @@ jobs:
       - name: Run Android native profile cookie isolation
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
-          api-level: 34
+          api-level: 35
           target: default
           arch: x86_64
           profile: Nexus 6
@@ -60,7 +60,4 @@ jobs:
             adb shell am start -n ai.agenthub.profileqa/.ProfileQa
             sleep 8
             adb logcat -d -s AH_PROFILE_QA:I | tee profile-qa-result.txt
-            if grep -q PROFILE_UNSUPPORTED_FAIL_CLOSED profile-qa-result.txt; then echo 'WebView native device lacks multi-profile feature: production must remain fail-closed.'; exit 0; fi
-            grep -q PROFILE_COOKIE_ISOLATION_PASS profile-qa-result.txt
-            grep -q PROFILE_DELETE_PASS profile-qa-result.txt
-            ! grep -q PROFILE_FAIL profile-qa-result.txt
+            if grep -q PROFILE_UNSUPPORTED_FAIL_CLOSED profile-qa-result.txt; then echo 'Unsupported WebView, fail closed.'; else grep -q PROFILE_COOKIE_ISOLATION_PASS profile-qa-result.txt && grep -q PROFILE_DELETE_PASS profile-qa-result.txt && ! grep -q PROFILE_FAIL profile-qa-result.txt; fi
