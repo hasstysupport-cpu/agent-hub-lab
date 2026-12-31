@@ -58,7 +58,11 @@ jobs:
           assert m,'Missing upgraded geometry module'
           p=pathlib.Path('runner/bridge/terminal-geometry.mjs'); p.parent.mkdir(parents=True,exist_ok=True)
           p.write_bytes(base64.b64decode(''.join(m[1].split()),validate=True))
+          web=re.search(r"base64 -d > \"\$HOME/\.agenthub/web-ui\.mjs\" <<'AGENTHUB_B64_EOF'\n([\sA-Za-z0-9+/=]+?)\n\s*AGENTHUB_B64_EOF",yml)
+          assert web,'Missing bundled web relay'
+          pathlib.Path('runner/bridge/web-ui.mjs').write_bytes(base64.b64decode(''.join(web[1].split()),validate=True))
           PYCODE
+          node --test tests/opencode-provider-relay.test.mjs
           AGENTHUB_TEST_TMUX="$(command -v tmux)" node --test tests/terminal-geometry.test.mjs
       - name: Prepare official Android SDK
         run: |
@@ -100,7 +104,7 @@ jobs:
           test -s artifacts/AgentHub-beta.apk
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs artifacts/AgentHub-beta.apk
           "$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging artifacts/AgentHub-beta.apk > artifacts/badging.txt
-          grep -q "package: name='ai.agenthub.app' versionCode='7' versionName='1.0.7'" artifacts/badging.txt
+          grep -q "package: name='ai.agenthub.app' versionCode='8' versionName='1.0.8'" artifacts/badging.txt
           unzip -tq artifacts/AgentHub-beta.apk
           unzip -Z1 artifacts/AgentHub-beta.apk > /tmp/apk-entries.txt
           grep -q '^lib/arm64-v8a/' /tmp/apk-entries.txt
