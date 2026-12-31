@@ -22,6 +22,7 @@ import { liveLabel, stateTone } from '../../src/components/SessionsManager';
 import { confirmedEndPatch, isConfirmedEnded, restartRoute, sessionOpenRoute, stateForRecord, type LiveState } from '../../src/services/session-lifecycle';
 import { setSessionStatus } from '../../src/services/data';
 import { fetchSessionState, requestSessionStop } from '../../src/services/session-manager';
+import {currentFileCapability,subscribeFileCapabilities} from '../../src/services/workspace-file-capability';
 
 export default function SessionDetails() {
   const router = useRouter();
@@ -31,6 +32,8 @@ export default function SessionDetails() {
   const { t, isRTL } = useI18n();
   const { getSession, updateSession, hydrated, deleteEndedSession } = useSessionStore();
   const record = getSession(sid);
+  const [fileGrant,setFileGrant]=useState(false);
+  useEffect(()=>{const sync=()=>setFileGrant(!!currentFileCapability(sid));const off=subscribeFileCapabilities(sync);sync();return off;},[sid]);
   const exactRunId = verifiedStoredRunId(record);
   const [observation,setObservation]=useState<LiveState>('checking');
   const [busy,setBusy]=useState(false);
@@ -194,6 +197,8 @@ export default function SessionDetails() {
         style={{ marginTop: spacing.sm, backgroundColor: colors.surfaceElevated }}
       />
 
+      <SectionTitle>{tr('Project files (experimental)','ملفات المشروع (تجريبي)')}</SectionTitle>
+      <Card>{fileGrant&&currentFileCapability(sid)?<Button title={tr('Open file manager','فتح مدير الملفات')} onPress={()=>router.push(`/files/${sid}` as never)}/>:<Text style={styles.muted}>{tr('Available only for an authenticated paired development host. GitHub Actions sessions do not have file access.','متاح فقط لمضيف تطوير مقترن ومصادق عليه. جلسات GitHub Actions لا تدعم الوصول للملفات.')}</Text>}</Card>
       <SectionTitle>{isRTL ? 'حفظ واستكمال مساحة العمل' : 'Workspace checkpoint'}</SectionTitle>
       <Card>
         <Text style={styles.muted}>{isRTL
